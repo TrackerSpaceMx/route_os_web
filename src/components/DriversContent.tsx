@@ -15,7 +15,9 @@ interface Driver {
   licenseNumber: string
   licenseExpiry: string        // 'YYYY-MM-DD' o ''
   photoUrl: string | null      // URL firmada de lectura (la genera el backend)
-  notes: string | null         // nota opcional (null = sin notas)
+  licenseFrontUrl: string | null   // URL firmada (caduca en ~5 min)
+  licenseBackUrl: string | null    // URL firmada (caduca en ~5 min)
+  notes: string | null        // nota opcional (null = sin notas)
   available: boolean
 }
 
@@ -52,6 +54,24 @@ const MAX_NOTES   = 500
 // Foto: mismos límites que valida S3 y el backend
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_PHOTO = 5 * 1024 * 1024
+const PHOTO_EXT = /\.(jpe?g|png|webp)$/i
+
+// Valida el archivo antes de subirlo: tamaño, tipo declarado y firma binaria real
+// (así un .exe renombrado a .png no pasa). Devuelve el mensaje de error o null si es válido.
+async function checkImage(f: File): Promise<string | null> {
+  if (f.size === 0) return 'El archivo está vacío'
+  if (f.size > MAX_PHOTO) return 'La imagen pesa más de 5 MB'
+  if (!PHOTO_TYPES.includes(f.type) && !PHOTO_EXT.test(f.name)) {
+    return 'Solo se permiten imágenes JPG, PNG o WebP'
+  }
+  const b = new Uint8Array(await f.slice(0, 12).arrayBuffer())
+  const jpeg = b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF
+  const png  = b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47
+  const webp = b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+               b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  if (!(jpeg || png || webp)) return 'El archivo no es una imagen JPG, PNG o WebP válida'
+  return null
+}
 
 // ── Icons (mismo set que Usuarios) ─────────────────────────────────────────────
 const svgProps = {
@@ -82,6 +102,9 @@ const IconUser = () => (
 )
 const IconHistory = () => (
   <svg {...svgProps} width={16} height={16}><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></svg>
+)
+const IconFile = () => (
+  <svg {...svgProps} width={16} height={16}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" /></svg>
 )
 const IconClose = () => (
   <svg {...svgProps} width={20} height={20}><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -182,7 +205,8 @@ function toPayload(form: DriverForm) {
 
 // Sube la foto a tu API (queda en tmp/ de S3) y devuelve el photo_id
 // que se envía al crear o editar el conductor.
-async function uploadPhoto(file: File, token: string | null): Promise<string> {
+// Sirve igual para la foto y para las dos caras de la licencia (cada archivo = un photo_id distinto).
+async function uploadPhoto(file: File, token: string | null, label = 'La foto'): Promise<string> {
   const fd = new FormData()
   fd.append('file', file)
   const res = await fetch(`${API}/drivers/photo`, {
@@ -190,10 +214,72 @@ async function uploadPhoto(file: File, token: string | null): Promise<string> {
     headers: { Authorization: `Bearer ${token}` },   // sin Content-Type: lo pone el navegador
     body: fd,
   })
-  if (res.status === 413) throw new Error('La foto excede 5 MB')
-  if (!res.ok) throw new Error('Falló la subida de la foto')
+  if (res.status === 413) throw new Error(`${label} excede 5 MB`)
+  if (res.status === 415) throw new Error(`${label}: solo se permiten imágenes JPG, PNG o WebP`)
+  if (!res.ok) throw new Error(`Falló la subida de: ${label.toLowerCase()}`)
   const { photo_id } = await res.json()
   return photo_id as string
+}
+
+// ── Casilla de imagen de licencia (anverso / reverso) ──────────────────────────
+interface LicenseSlotProps {
+  label: string
+  file: File | null            // archivo nuevo elegido
+  currentUrl: string | null    // imagen guardada (solo edición)
+  removed: boolean             // marcada para eliminar
+  onFile: (f: File | null) => void
+  onRemove: (v: boolean) => void
+}
+
+function LicenseSlot({ label, file, currentUrl, removed, onFile, onRemove }: LicenseSlotProps) {
+  const [dragOver, setDragOver] = useState(false)
+  const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+
+  const current = removed ? null : currentUrl
+  const shown = preview ?? current
+
+  return (
+    <div className={dc.licenseSlot}>
+      <span className={m.label}>{label}</span>
+      <label
+        className={`${dc.licenseDrop} ${dragOver ? dc.licenseDropActive : ''}`}
+        onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={e => {
+          e.preventDefault()
+          setDragOver(false)
+          onFile(e.dataTransfer.files?.[0] ?? null)
+        }}
+      >
+        <input
+          className={dc.fileInput}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          aria-label={label}
+          onChange={e => { onFile(e.target.files?.[0] ?? null); e.target.value = '' }}
+        />
+        {shown ? (
+          <img src={shown} alt={label} />
+        ) : (
+          <span className={dc.dropText}><IconImagePlus />Arrastra o haz clic</span>
+        )}
+      </label>
+      <div className={dc.licenseActions}>
+        {preview && (
+          <button type="button" className={dc.photoRemove} onClick={() => onFile(null)}>
+            {currentUrl ? 'Descartar nueva' : 'Quitar'}
+          </button>
+        )}
+        {!preview && current && (
+          <button type="button" className={dc.photoRemove} onClick={() => onRemove(true)}>Eliminar actual</button>
+        )}
+        {removed && (
+          <button type="button" className={dc.photoRemove} onClick={() => onRemove(false)}>Deshacer</button>
+        )}
+      </div>
+    </div>
+  )
 }
 
 // ── Historial de viajes del conductor ──────────────────────────────────────────
@@ -331,7 +417,7 @@ export default function DriversContent() {
   type Modal = 'none' | 'create' | 'edit' | 'delete' | 'view'
   const [modal,       setModal]      = useState<Modal>('none')
   const [selected,    setSelected]   = useState<Driver | null>(null)
-  const [detailTab,   setDetailTab]  = useState<'info' | 'trips'>('info')
+  const [detailTab,   setDetailTab]  = useState<'info' | 'trips' | 'docs'>('info')
   const [form,        setForm]       = useState<DriverForm>(EMPTY_FORM)
   const [formError,   setFormError]  = useState<string | null>(null)
   const [submitting,  setSubmitting] = useState(false)
@@ -340,15 +426,22 @@ export default function DriversContent() {
   const [photoFile,   setPhotoFile]  = useState<File | null>(null)
   const [removePhoto, setRemovePhoto] = useState(false)   // edición: quitar la foto actual
   const [dragOver,    setDragOver]   = useState(false)
+  const [licenseFront, setLicenseFront] = useState<File | null>(null)
+  const [licenseBack,  setLicenseBack]  = useState<File | null>(null)
+  const [removeFront,  setRemoveFront]  = useState(false)
+  const [removeBack,   setRemoveBack]   = useState(false)
 
   // Vista previa local de la foto elegida (se libera al cambiar o desmontar)
   const photoPreview = useMemo(() => (photoFile ? URL.createObjectURL(photoFile) : null), [photoFile])
   useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview) }, [photoPreview])
 
   // ── Fetch ────────────────────────────────────────────────────────────────────
-  const fetchDrivers = async () => {
-    setLoading(true)
-    setError(null)
+  // silent = no muestra spinner ni error (se usa para refrescar las URLs firmadas)
+  const fetchDrivers = async (silent = false): Promise<Driver[] | null> => {
+    if (!silent) {
+      setLoading(true)
+      setError(null)
+    }
     try {
       const res = await fetch(`${API}/drivers`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -370,15 +463,26 @@ export default function DriversContent() {
         licenseNumber:  String(d.license_number ?? ''),
         licenseExpiry:  d.license_expiry ? String(d.license_expiry).slice(0, 10) : '',
         photoUrl:       d.photo_url ? String(d.photo_url) : null,
+        licenseFrontUrl: d.license_front_url ? String(d.license_front_url) : null,
+        licenseBackUrl:  d.license_back_url ? String(d.license_back_url) : null,
         notes:          d.notes ? String(d.notes) : null,
         available:      Boolean(d.available ?? true),
       }))
       setDrivers(normalized)
+      return normalized
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Error desconocido')
+      if (!silent) setError(e instanceof Error ? e.message : 'Error desconocido')
+      return null
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
+  }
+
+  // Las URLs de licencia caducan a los 5 min: al abrir el detalle o la edición se piden de nuevo
+  const refreshSelected = async (id: string) => {
+    const list = await fetchDrivers(true)
+    const fresh = list?.find(d => d.id === id)
+    if (fresh) setSelected(s => (s && s.id === id ? fresh : s))
   }
 
   useEffect(() => { fetchDrivers() }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -411,10 +515,16 @@ export default function DriversContent() {
   }
 
   // ── Modals ───────────────────────────────────────────────────────────────────
+  const resetLicenses = () => {
+    setLicenseFront(null); setLicenseBack(null)
+    setRemoveFront(false); setRemoveBack(false)
+  }
+
   const openCreate = () => {
     setForm(EMPTY_FORM)
     setPhotoFile(null)
     setRemovePhoto(false)
+    resetLicenses()
     setFormError(null)
     setSelected(null)
     setModal('create')
@@ -423,6 +533,8 @@ export default function DriversContent() {
     setSelected(driver)
     setPhotoFile(null)
     setRemovePhoto(false)
+    resetLicenses()
+    refreshSelected(driver.id)
     setForm({
       name: driver.name,
       employee_number: driver.employeeNumber,
@@ -435,21 +547,42 @@ export default function DriversContent() {
     setFormError(null)
     setModal('edit')
   }
-  const openView = (driver: Driver) => { setSelected(driver); setDetailTab('info'); setModal('view') }
+  const openView = (driver: Driver) => {
+    setSelected(driver); setDetailTab('info'); setModal('view')
+    refreshSelected(driver.id)
+  }
   const openDelete = (driver: Driver) => { setSelected(driver); setDeleteError(null); setModal('delete') }
   const closeModal = () => {
     setModal('none')
     setSelected(null)
     setPhotoFile(null)
     setRemovePhoto(false)
+    resetLicenses()
+  }
+
+  // Valida y guarda una cara de la licencia (clic o arrastrar)
+  const handleLicense = async (side: 'front' | 'back', f: File | null) => {
+    if (f) {
+      const err = await checkImage(f)
+      if (err) {
+        setFormError(`Licencia (${side === 'front' ? 'anverso' : 'reverso'}): ${err}`)
+        return
+      }
+    }
+    setFormError(null)
+    if (side === 'front') { setLicenseFront(f); if (f) setRemoveFront(false) }
+    else                  { setLicenseBack(f);  if (f) setRemoveBack(false) }
   }
 
   // Valida y guarda la foto elegida (por clic o arrastrando)
-  const handlePhoto = (f: File | null) => {
-    if (f && (!PHOTO_TYPES.includes(f.type) || f.size > MAX_PHOTO)) {
-      setFormError('La foto debe ser JPG, PNG o WebP y pesar máximo 5 MB')
-      setPhotoFile(null)
-      return
+  const handlePhoto = async (f: File | null) => {
+    if (f) {
+      const err = await checkImage(f)
+      if (err) {
+        setFormError(`Foto: ${err}`)
+        setPhotoFile(null)
+        return
+      }
     }
     setFormError(null)
     setPhotoFile(f)
@@ -498,34 +631,46 @@ export default function DriversContent() {
     setFormError(null)
     try {
       if (modal === 'create') {
-        // 1. Si hay foto: subirla (queda en tmp/) y obtener su photo_id
-        const photo_id = photoFile ? await uploadPhoto(photoFile, token) : null
+        // 1. Subir en paralelo cada archivo elegido (quedan en tmp/) → un photo_id por archivo
+        const [photo_id, license_front_id, license_back_id] = await Promise.all([
+          photoFile    ? uploadPhoto(photoFile, token, 'La foto')                : null,
+          licenseFront ? uploadPhoto(licenseFront, token, 'El anverso de la licencia') : null,
+          licenseBack  ? uploadPhoto(licenseBack, token, 'El reverso de la licencia')  : null,
+        ])
 
-        // 2. Crear el conductor (JSON normal, sin el archivo)
+        // 2. Crear el conductor (JSON normal, sin archivos)
         const res = await fetch(`${API}/drivers`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ ...toPayload(form), photo_id }),
+          body: JSON.stringify({ ...toPayload(form), photo_id, license_front_id, license_back_id }),
         })
         if (res.status === 409) throw new Error('Ya existe un conductor con esos datos')
-        if (res.status === 400) throw new Error('La foto no es válida o no se pudo procesar')
+        if (res.status === 400) throw new Error('Alguna imagen no es válida o no se pudo procesar')
         if (!res.ok) throw new Error('No se pudo crear el conductor')
       } else if (modal === 'edit' && selected) {
-        // 1. Si eligió una foto nueva: subirla y obtener su photo_id
-        const photo_id = photoFile ? await uploadPhoto(photoFile, token) : null
+        // 1. Subir solo lo que cambió, en paralelo
+        const [photo_id, license_front_id, license_back_id] = await Promise.all([
+          photoFile    ? uploadPhoto(photoFile, token, 'La foto')                : null,
+          licenseFront ? uploadPhoto(licenseFront, token, 'El anverso de la licencia') : null,
+          licenseBack  ? uploadPhoto(licenseBack, token, 'El reverso de la licencia')  : null,
+        ])
 
-        // 2. PATCH con los datos; el backend reemplaza o borra la foto vieja
+        // 2. PATCH con los datos; el backend reemplaza o borra las imágenes viejas
         const res = await fetch(`${API}/drivers/${selected.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             ...toPayload(form),
             photo_id,
-            remove_photo: removePhoto && !photoFile,
+            license_front_id,
+            license_back_id,
+            remove_photo:         removePhoto && !photoFile,
+            remove_license_front: removeFront && !licenseFront,
+            remove_license_back:  removeBack  && !licenseBack,
           }),
         })
         if (res.status === 409) throw new Error('Ya existe un conductor con esos datos')
-        if (res.status === 400) throw new Error('La foto no es válida o expiró, vuelve a subirla')
+        if (res.status === 400) throw new Error('Alguna imagen no es válida o expiró, vuelve a subirla')
         if (!res.ok) throw new Error('No se pudo actualizar el conductor')
       }
       await fetchDrivers()
@@ -854,6 +999,29 @@ export default function DriversContent() {
                 </div>
 
                 <div className={m.field}>
+                  <span className={m.label}>Imágenes de la licencia</span>
+                  <div className={dc.licenseRow}>
+                    <LicenseSlot
+                      label="Anverso"
+                      file={licenseFront}
+                      currentUrl={modal === 'edit' ? selected?.licenseFrontUrl ?? null : null}
+                      removed={removeFront}
+                      onFile={f => handleLicense('front', f)}
+                      onRemove={setRemoveFront}
+                    />
+                    <LicenseSlot
+                      label="Reverso"
+                      file={licenseBack}
+                      currentUrl={modal === 'edit' ? selected?.licenseBackUrl ?? null : null}
+                      removed={removeBack}
+                      onFile={f => handleLicense('back', f)}
+                      onRemove={setRemoveBack}
+                    />
+                  </div>
+                  <p className={m.hint}>Opcional · JPG, PNG o WebP, máximo 5 MB cada una.</p>
+                </div>
+
+                <div className={m.field}>
                   <span className={m.label}>Teléfonos<span className={m.req}>*</span></span>
                   <p className={m.hint}>Lada + 10 dígitos · ej. +52 55 1234 5678</p>
 
@@ -944,10 +1112,36 @@ export default function DriversContent() {
                     className={`${dc.detailTab} ${detailTab === 'trips' ? dc.detailTabActive : ''}`}
                     onClick={() => setDetailTab('trips')}
                   ><IconHistory /> Historial de viajes</button>
+                  <button
+                    type="button" role="tab" aria-selected={detailTab === 'docs'}
+                    className={`${dc.detailTab} ${detailTab === 'docs' ? dc.detailTabActive : ''}`}
+                    onClick={() => setDetailTab('docs')}
+                  ><IconFile /> Documentos</button>
                 </div>
 
                 {detailTab === 'trips' ? (
                   <div role="tabpanel"><DriverTrips driverId={selected.id} token={token} /></div>
+                ) : detailTab === 'docs' ? (
+                  <div role="tabpanel">
+                    <div className={dc.docsGrid}>
+                      {([['Licencia — frente', selected.licenseFrontUrl], ['Licencia — reverso', selected.licenseBackUrl]] as const).map(([lbl, url]) => (
+                        <div key={lbl} className={dc.docCol}>
+                          <span className={dc.detailLabel}>{lbl}</span>
+                          {url ? (
+                            <a className={dc.docCard} href={url} target="_blank" rel="noopener noreferrer" title="Abrir en tamaño completo">
+                              <img src={url} alt={lbl} />
+                            </a>
+                          ) : (
+                            <div className={`${dc.docCard} ${dc.docEmpty}`}>
+                              <IconImagePlus />
+                              Sin imagen
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {isAdmin && <p className={`${m.hint} ${dc.docHint}`}>Para subir o cambiar las imágenes usa «Editar conductor».</p>}
+                  </div>
                 ) : (
                 <dl className={dc.detailGrid} role="tabpanel">
                   <div>

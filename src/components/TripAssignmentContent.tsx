@@ -54,21 +54,20 @@ interface VehicleOption {
   plate: string
 }
 
-type PhoneChoice = '' | 'phone' | 'phone_secondary'
-
 interface TripForm {
   route_id: string
   driver_id: string
   folio: string
   protocol_profile_id: string
-  phone_choice: PhoneChoice
+  use_phone: boolean             // enviar el teléfono principal del operador
+  use_phone_secondary: boolean   // enviar el teléfono secundario del operador
   vehicle_name: string
   vehicle_plate: string
   scheduled_departure: string   // datetime-local: 'YYYY-MM-DDTHH:mm'
   stops: Stop[]
 }
 
-const EMPTY_FORM: TripForm = { route_id: '', driver_id: '', folio: '', protocol_profile_id: '', phone_choice: '', vehicle_name: '', vehicle_plate: '', scheduled_departure: '', stops: [] }
+const EMPTY_FORM: TripForm = { route_id: '', driver_id: '', folio: '', protocol_profile_id: '', use_phone: false, use_phone_secondary: false, vehicle_name: '', vehicle_plate: '', scheduled_departure: '', stops: [] }
 const API       = 'http://localhost:8084'
 const PAGE_SIZE = 8
 
@@ -379,7 +378,9 @@ export default function TripAssignmentContent() {
   useEffect(() => setPage(1), [search])
 
   const selectedDriver  = driverOptions.find(d => d.id === form.driver_id) ?? null
-  const chosenPhone = selectedDriver && form.phone_choice ? selectedDriver[form.phone_choice] : ''
+  // Cada teléfono se envía solo si se marcó y el operador lo tiene registrado
+  const chosenPhone          = selectedDriver && form.use_phone           ? selectedDriver.phone           : ''
+  const chosenPhoneSecondary = selectedDriver && form.use_phone_secondary ? selectedDriver.phone_secondary : ''
   const vehicleKey = (v: VehicleOption) => `${v.plate}||${v.vehicle_name}`
   const selectedVehicle = vehicleOptions.find(v => v.plate === form.vehicle_plate && v.vehicle_name === form.vehicle_name) ?? null
 
@@ -423,7 +424,7 @@ export default function TripAssignmentContent() {
     if (!selectedDriver) { setFormError('Selecciona un operador'); return }
     if (!selectedDriver.employee_number) { setFormError('El operador seleccionado no tiene número de empleado registrado'); return }
     if (!selectedDriver.phone && !selectedDriver.phone_secondary) { setFormError('El operador seleccionado no tiene teléfono registrado'); return }
-    if (!chosenPhone) { setFormError('Selecciona el teléfono del operador'); return }
+    if (!chosenPhone && !chosenPhoneSecondary) { setFormError('Selecciona al menos un teléfono del operador'); return }
     if (!form.protocol_profile_id) { setFormError('Selecciona un protocolo'); return }
     if (form.stops.length === 0) { setFormError('La ruta no tiene paradas configuradas'); return }
     for (const s of form.stops) {
@@ -445,7 +446,8 @@ export default function TripAssignmentContent() {
           protocol_profile_id: form.protocol_profile_id,
           vehicle_name:  selectedVehicle.vehicle_name,
           vehicle_plate: selectedVehicle.plate,
-          driver_phone:  chosenPhone, // el principal o el secundario del operador, según se elija
+          driver_phone:           chosenPhone || null,           // principal (si se marcó)
+          driver_phone_secondary: chosenPhoneSecondary || null,  // secundario (si se marcó)
           stops: form.stops.map((s, i) => ({
             waypoint_id:      s.waypoint_id,
             sequence_order:   i + 1,
@@ -711,7 +713,16 @@ export default function TripAssignmentContent() {
                         selectedLabel={selectedDriver?.name ?? ''}
                         options={driverSelectOptions}
                         emptyText="No hay operadores registrados"
-                        onSelect={key => setForm(p => ({ ...p, driver_id: key, phone_choice: '' }))}
+                        onSelect={key => {
+                          // Al elegir operador se marca el principal (o el secundario si solo tiene ese)
+                          const d = driverOptions.find(x => x.id === key)
+                          setForm(p => ({
+                            ...p,
+                            driver_id: key,
+                            use_phone: !!d?.phone,
+                            use_phone_secondary: !d?.phone && !!d?.phone_secondary,
+                          }))
+                        }}
                       />
                     </div>
 
@@ -731,21 +742,31 @@ export default function TripAssignmentContent() {
                     </div>
 
                     <div className={f.field}>
-                      <label className={f.label} htmlFor="trip-phone">Teléfono<span className={f.req}>*</span></label>
-                      <div className={f.inputWrap}>
-                        <span className={f.inputIcon}><IconPhone /></span>
-                        <select
-                          id="trip-phone"
-                          className={`${f.select} ${f.withIcon}`}
-                          value={form.phone_choice}
-                          disabled={!selectedDriver}
-                          onChange={e => setForm(p => ({ ...p, phone_choice: e.target.value as PhoneChoice }))}
-                        >
-                          <option value="">{selectedDriver ? 'Selecciona un teléfono' : 'Primero elige un operador'}</option>
-                          {selectedDriver?.phone && <option value="phone">Principal · {selectedDriver.phone}</option>}
-                          {selectedDriver?.phone_secondary && <option value="phone_secondary">Secundario · {selectedDriver.phone_secondary}</option>}
-                        </select>
+                      <span className={f.label} id="trip-phone-label">Teléfonos del operador<span className={f.req}>*</span></span>
+                      <div className={f.checkGroup} role="group" aria-labelledby="trip-phone-label">
+                        {([
+                          ['use_phone', 'Principal', selectedDriver?.phone],
+                          ['use_phone_secondary', 'Secundario', selectedDriver?.phone_secondary],
+                        ] as const).map(([key, label, number]) => (
+                          <label
+                            key={key}
+                            className={`${f.checkRow} ${!number ? f.checkRowDisabled : ''} ${form[key] && number ? f.checkRowOn : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={form[key] && !!number}
+                              disabled={!number}
+                              onChange={e => setForm(p => ({ ...p, [key]: e.target.checked }))}
+                            />
+                            <span className={f.checkIcon}><IconPhone /></span>
+                            <span className={f.checkLabel}>{label}</span>
+                            <span className={f.checkNumber}>{number || (selectedDriver ? 'No registrado' : '—')}</span>
+                          </label>
+                        ))}
                       </div>
+                      <p className={f.hint}>
+                        {selectedDriver ? 'Puedes elegir uno o ambos.' : 'Primero elige un operador.'}
+                      </p>
                       {selectedDriver && !selectedDriver.phone && !selectedDriver.phone_secondary && (
                         <p className={f.error}>Este operador no tiene teléfonos registrados</p>
                       )}

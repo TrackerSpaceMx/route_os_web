@@ -252,3 +252,29 @@
   .grid, .stopGrid { grid-template-columns: 1fr; }
   .span2, .span3 { grid-column: auto; }
 }
+
+/* Selector de teléfonos (principal / secundario / ambos) */
+.checkGroup { display: flex; flex-direction: column; gap: 8px; }
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid #2d3f54;
+  border-radius: 10px;
+  background: #181a1b;
+  color: #e5e7eb;
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.checkRow:hover { border-color: #3b82f6; }
+.checkRow:focus-within { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25); }
+.checkRowOn { border-color: #3b82f6; background: #1b2230; }
+.checkRowDisabled { opacity: 0.55; cursor: not-allowed; }
+.checkRowDisabled:hover { border-color: #2d3f54; }
+.checkRow input { width: 16px; height: 16px; accent-color: #3b82f6; cursor: inherit; margin: 0; }
+.checkIcon { display: inline-flex; color: #9aa4b5; }
+.checkLabel { font-weight: 500; }
+.checkNumber { margin-left: auto; color: #9aa4b5; font-variant-numeric: tabular-nums; }

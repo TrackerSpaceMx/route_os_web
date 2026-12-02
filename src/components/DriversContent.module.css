@@ -356,3 +356,58 @@ div.detailDialog {
 /* Tabla del historial más compacta para que quepa sin scroll horizontal */
 .tripsCard .tripsScroll th,
 .tripsCard .tripsScroll td { padding-left: 16px; padding-right: 16px; }
+
+/* ══ Imágenes de licencia (anverso / reverso) ══ */
+.licenseRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 8px; }
+.licenseSlot { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.licenseSlot > span { font-size: 13px; }
+
+.licenseDrop {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1.586;               /* proporción de una tarjeta */
+  max-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed #2d3f54;
+  border-radius: 10px;
+  background: #181a1b;
+  color: #9aa4b5;
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.licenseDrop:hover,
+.licenseDropActive { border-color: #3b82f6; background: #1b2230; color: #60a5fa; }
+.licenseDrop:focus-within { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25); }
+.licenseDrop img { width: 100%; height: 100%; object-fit: contain; background: #0f1214; }
+.licenseActions { display: flex; gap: 12px; min-height: 18px; }
+
+/* Pestaña Documentos del detalle */
+.docsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.docCol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.docCard {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1.586;               /* mismo tamaño para frente y reverso */
+  max-height: 260px;                 /* tope de alto aunque la imagen sea enorme */
+  border: 1px solid #2d3f54;
+  border-radius: 10px;
+  background: #181a1b;
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+a.docCard:hover { border-color: #3b82f6; }
+.docCard img { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.docEmpty { flex-direction: column; gap: 8px; border-style: dashed; color: #9aa4b5; font-size: 12.5px; }
+.docHint { margin-top: 14px; }
+
+@media (max-width: 560px) {
+  .licenseRow, .docsGrid { grid-template-columns: 1fr; }
+}

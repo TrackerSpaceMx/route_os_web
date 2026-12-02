@@ -597,6 +597,9 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
   const [addSearch, setAddSearch]     = useState('')
   const [addSearchError, setAddSearchError] = useState<string | null>(null)
   const [adding,    setAdding]        = useState(false)
+  const [showPointsInDraw, setShowPointsInDraw] = useState(false)
+  const [drawPointSearch,  setDrawPointSearch]  = useState('')
+  const [showDrawDropdown, setShowDrawDropdown] = useState(false)
   const addInputRef = useRef<HTMLInputElement>(null)
   const [map, setMap] = useState<L.Map | null>(null)
   const [submitted, setSubmitted] = useState(false)
@@ -638,6 +641,9 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
 
   const filteredPoints = points.filter(p =>
     p.point_name.toLowerCase().includes(pointSearch.toLowerCase())
+  )
+  const filteredDrawPoints = points.filter(p =>
+    p.point_name.toLowerCase().includes(drawPointSearch.toLowerCase())
   )
 
   const addPointAsWaypoint = (p: PointData) => {
@@ -691,6 +697,15 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
   const removeWaypoint = (id: number) => {
     setWaypoints(w => w.filter(p => p.id !== id))
     if (expanded === id) setExpanded(null)
+  }
+
+  const moveWaypoint = (fromIdx: number, toIdx: number) => {
+    setWaypoints(w => {
+      const next = [...w]
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      return next.map((p, i) => ({ ...p, isStart: i === 0 }))
+    })
   }
 
   const handleAddSearch = async () => {
@@ -1074,6 +1089,72 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                   {addSearchError
                     ? <p className={cv.error}>{addSearchError}</p>
                     : <p className={cv.hint}>También puedes hacer clic en el mapa para colocar puntos.</p>}
+
+                  {/* ── Puntos de interés en modo draw ── */}
+                  {points.length > 0 && (
+                    <div style={{ marginTop: 10 }}>
+                      <button
+                        type="button"
+                        onClick={() => { setShowPointsInDraw(v => !v); setDrawPointSearch(''); setShowDrawDropdown(false) }}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 6,
+                          background: 'none', border: 'none', cursor: 'pointer',
+                          color: '#60a5fa', fontSize: 12.5, padding: '2px 0',
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" />
+                        </svg>
+                        {showPointsInDraw ? 'Ocultar puntos de interés' : `Agregar punto de interés (${points.length})`}
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                          <path d={showPointsInDraw ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6'} />
+                        </svg>
+                      </button>
+
+                      {showPointsInDraw && (
+                        <div style={{ marginTop: 8, position: 'relative' }}>
+                          <div className={cv.inputWrap}>
+                            <span className={cv.inputIcon}>
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
+                            </span>
+                            <input
+                              className={`${cv.input} ${cv.inputWithIcon}`}
+                              placeholder={`Buscar entre ${points.length} puntos…`}
+                              aria-label="Buscar punto de interés para agregar"
+                              value={drawPointSearch}
+                              onChange={e => { setDrawPointSearch(e.target.value); setShowDrawDropdown(true) }}
+                              onFocus={() => setShowDrawDropdown(true)}
+                              onBlur={() => setTimeout(() => setShowDrawDropdown(false), 150)}
+                            />
+                          </div>
+                          {showDrawDropdown && filteredDrawPoints.length > 0 && (
+                            <div className={cv.dropdown}>
+                              {filteredDrawPoints.map(p => {
+                                const already = waypoints.some(w => w.point_id === p.point_id)
+                                return (
+                                  <button
+                                    key={p.point_id}
+                                    type="button"
+                                    className={cv.dropItem}
+                                    disabled={already}
+                                    onMouseDown={() => { if (!already) { addPointAsWaypoint(p); setDrawPointSearch(''); setShowDrawDropdown(false) } }}
+                                  >
+                                    <span className={cv.dropInfo}>
+                                      <span className={cv.dropName}>{p.point_name}</span>
+                                      <span className={cv.dropMeta}>{p.category} · radio {p.radius} m{already ? ' · ya agregado' : ''}</span>
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                          {showDrawDropdown && drawPointSearch && filteredDrawPoints.length === 0 && (
+                            <div className={cv.dropdown}><div className={cv.dropEmpty}>Sin resultados para "{drawPointSearch}"</div></div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className={cv.field}>
@@ -1137,9 +1218,44 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                 </p>
               )}
               {waypoints.map((wp, idx) => (
-                <div key={wp.id}>
+                <div
+                  key={wp.id}
+                  draggable
+                  onDragStart={e => {
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', String(idx))
+                    ;(e.currentTarget as HTMLElement).style.opacity = '0.4'
+                  }}
+                  onDragEnd={e => {
+                    ;(e.currentTarget as HTMLElement).style.opacity = '1'
+                  }}
+                  onDragOver={e => {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    ;(e.currentTarget as HTMLElement).style.outline = '2px dashed #3b82f6'
+                  }}
+                  onDragLeave={e => {
+                    ;(e.currentTarget as HTMLElement).style.outline = 'none'
+                  }}
+                  onDrop={e => {
+                    e.preventDefault()
+                    ;(e.currentTarget as HTMLElement).style.outline = 'none'
+                    const fromIdx = Number(e.dataTransfer.getData('text/plain'))
+                    if (fromIdx !== idx) moveWaypoint(fromIdx, idx)
+                  }}
+                  style={{ cursor: 'grab' }}
+                >
                   <div className={`${cv.stop} ${expanded === wp.id ? cv.stopOn : ''}`}>
                     <div className={cv.stopRow} onClick={() => setExpanded(expanded === wp.id ? null : wp.id)}>
+                      {/* Ícono de drag */}
+                      <svg
+                        width="14" height="14" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+                        aria-hidden="true"
+                        style={{ flexShrink: 0, opacity: 0.4, marginRight: 4 }}
+                      >
+                        <path d="M8 6h.01M8 12h.01M8 18h.01M16 6h.01M16 12h.01M16 18h.01" strokeWidth="3"/>
+                      </svg>
                       <span className={cv.badge}>{idx + 1}</span>
                       <div className={cv.stopInfo}>
                         <div className={cv.stopName}>
