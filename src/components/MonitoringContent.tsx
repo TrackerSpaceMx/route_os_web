@@ -5,6 +5,10 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import s from './MonitoringContent.module.css'
 import md from './UsersModal.module.css'   // modal de confirmación (mismo diseño que el resto de vistas)
+import { API } from '../config'
+import Toast from './Toast'
+import { fmtDateTime } from '../utils/tripFormat'
+import TripDrawer from './TripDrawer'
 
 // Fix leaflet default icons
 delete (L.Icon.Default.prototype as any)._getIconUrl
@@ -14,8 +18,7 @@ L.Icon.Default.mergeOptions({
   shadowUrl:     'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 })
 
-const API = 'http://localhost:8084'
-const REFRESH_MS = 300_000   // 5 minutos
+const REFRESH_MS = 300_000
 
 // ── Tipos ──────────────────────────────────────────────────────────────────────
 interface Stop {
@@ -28,7 +31,7 @@ interface Stop {
   status?: string | null
 }
 
-interface Trip {
+export interface Trip {
   id: string
   displayId: number
   folio: string
@@ -63,7 +66,6 @@ interface Trip {
   hideInMin: number | null   // solo viajes completados/cancelados: minutos que faltan para ocultarse
 }
 
-interface Summary { active: number; atRisk: number; logistic: number; pending: number }
 
 // ── Lectura segura de la respuesta ─────────────────────────────────────────────
 const str = (v: unknown, d = ''): string => (v === null || v === undefined ? d : String(v))
@@ -113,44 +115,6 @@ function normalizeTrip(r: Record<string, unknown>): Trip {
   }
 }
 
-// Los contadores vienen dentro de cada viaje ("active_trips_sumary"); se toman del primero.
-function readSummary(first: Record<string, unknown> | undefined, trips: Trip[]): Summary {
-  const raw = (first?.active_trips_sumary ?? first?.active_trips_summary) as Record<string, unknown> | undefined
-  if (raw && typeof raw === 'object') {
-    return {
-      active:   num(raw.active_trips),
-      atRisk:   num(raw.in_risk),
-      logistic: num(raw.logistic),
-      pending:  num(raw.slopes ?? raw.pending),   // "slopes" = pendientes
-    }
-  }
-  return {
-    active:   trips.length,
-    atRisk:   trips.filter(t => t.status === 'at_risk').length,
-    logistic: trips.filter(t => t.status === 'logistic').length,
-    pending:  trips.filter(t => t.status === 'pending').length,
-  }
-}
-
-// ── Formato de fechas (se lee el texto tal cual: sin conversiones de zona horaria) ──
-const DT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/
-
-function todayLocal(): string {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-}
-
-function fmtDateTime(v: string | null): string {
-  if (!v) return '—'
-  const m = DT.exec(v)
-  if (!m) return '—'
-  const [, date, time] = m
-  if (date === todayLocal()) return time
-  const [, mm, dd] = date.split('-')
-  return `${dd}/${mm} ${time}`
-}
-
 // ── Estados ────────────────────────────────────────────────────────────────────
 type Tone = 'green' | 'red' | 'amber' | 'blue' | 'orange'
 
@@ -194,6 +158,45 @@ function statusMeta(status: string): { label: string; tone: Tone } {
 
 const riskTone = (r: number): Tone => (r >= 50 ? 'red' : r >= 25 ? 'amber' : 'green')
 
+const STATUS_ORDER = ['pending', 'in_progress', 'at_risk', 'logistic', 'unloading', 'completed', 'cancelled']
+
+interface FilterOption { value: string; label: string }
+
+function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: FilterOption[]; onChange: (v: string) => void }) {
+  const current = options.find(o => o.value === value)
+  return (
+    <div className={`${s.fbtn} ${value ? s.fbtnOn : ''}`}>
+      <span className={s.fbtnText}>{current ? <><span className={s.fbtnKey}>{label}:</span> {current.label}</> : label}</span>
+      {!value && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>}
+      <select className={s.fbtnNative} aria-label={label} value={value} onChange={e => onChange(e.target.value)}>
+        <option value="">Todos</option>
+        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      {value && (
+        <button type="button" className={s.fbtnClear} aria-label={`Quitar filtro de ${label.toLowerCase()}`} onClick={() => onChange('')}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      )}
+    </div>
+  )
+}
+
+function FilterDate({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const text = value ? value.split('-').reverse().join('/') : ''
+  return (
+    <div className={`${s.fbtn} ${value ? s.fbtnOn : ''}`}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>
+      <span className={s.fbtnText}>{value ? <><span className={s.fbtnKey}>Fecha:</span> {text}</> : 'Fecha'}</span>
+      <input className={s.fbtnNative} type="date" aria-label="Fecha de salida programada" value={value} onChange={e => onChange(e.target.value)} />
+      {value && (
+        <button type="button" className={s.fbtnClear} aria-label="Quitar filtro de fecha" onClick={() => onChange('')}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      )}
+    </div>
+  )
+}
+
 // ── Iconos ─────────────────────────────────────────────────────────────────────
 const P = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true }
 const IconSearch  = () => <svg {...P}><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
@@ -202,7 +205,6 @@ const IconChevron = ({ open }: { open: boolean }) => (
   <svg {...P} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}><path d="m6 9 6 6 6-6" /></svg>
 )
 const IconWarn    = () => <svg {...P} width={14} height={14}><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><path d="M12 9v4M12 17h.01" /></svg>
-const IconCheck   = () => <svg {...P} width={14} height={14}><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></svg>
 const IconPlay    = () => <svg {...P} width={15} height={15}><polygon points="5 3 19 12 5 21 5 3" /></svg>
 const IconClose   = () => <svg {...P} width={20} height={20}><path d="M18 6 6 18M6 6l12 12" /></svg>
 const IconAlert   = () => <svg {...P} width={14} height={14}><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></svg>
@@ -579,6 +581,15 @@ const ALL_COLS: { key: ColKey; label: string }[] = [
 
 const DEFAULT_COLS = new Set<ColKey>(['viaje','operador','estado','protocolo','horario','acciones'])
 
+const COL_WIDTHS: Record<ColKey, string> = {
+  viaje:     'minmax(170px, 1.15fr)',
+  operador:  'minmax(150px, 1fr)',
+  estado:    'minmax(260px, 1.5fr)',
+  protocolo: 'minmax(120px, 0.8fr)',
+  horario:   'minmax(140px, 0.85fr)',
+  acciones:  '140px',
+}
+
 const COL_STORAGE_KEY = 'monitoring_visible_cols'
 
 function readSavedCols(): Set<ColKey> {
@@ -630,18 +641,10 @@ function ColPicker({ visible, onChange }: { visible: Set<ColKey>; onChange: (nex
         title="Mostrar u ocultar columnas"
         aria-expanded={open}
         aria-haspopup="listbox"
-        style={{
-          display: 'flex', alignItems: 'center', gap: 6,
-          padding: '6px 12px', borderRadius: 8,
-          border: '1px solid #27374c', background: '#0f1f31',
-          color: '#94a3b8', fontSize: 13, cursor: 'pointer',
-          transition: 'border-color .15s, color .15s',
-        }}
-        onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.borderColor = '#3b82f6'; (e.currentTarget as HTMLButtonElement).style.color = '#f1f5f9' }}
-        onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.borderColor = '#27374c'; (e.currentTarget as HTMLButtonElement).style.color = '#94a3b8' }}
+        className={`${s.colBtn} ${open ? s.colBtnOn : ''}`}
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+          <rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18M15 3v18" />
         </svg>
         Columnas
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
@@ -650,46 +653,14 @@ function ColPicker({ visible, onChange }: { visible: Set<ColKey>; onChange: (nex
       </button>
 
       {open && (
-        <div
-          role="listbox"
-          aria-multiselectable="true"
-          aria-label="Columnas visibles"
-          style={{
-            position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 200,
-            background: '#0f1f31', border: '1px solid #27374c', borderRadius: 10,
-            padding: '8px 0', minWidth: 190,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-          }}
-        >
-          <p style={{ margin: 0, padding: '4px 14px 8px', fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '.06em' }}>
-            Columnas visibles
-          </p>
+        <div role="listbox" aria-multiselectable="true" aria-label="Columnas visibles" className={s.colMenu}>
+          <p className={s.colMenuTitle}>Columnas visibles</p>
           {ALL_COLS.map(col => {
             const checked = visible.has(col.key)
             const id = `${uid}-${col.key}`
             return (
-              <label
-                key={col.key}
-                htmlFor={id}
-                role="option"
-                aria-selected={checked}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 10,
-                  padding: '7px 14px', cursor: 'pointer',
-                  color: checked ? '#f1f5f9' : '#64748b',
-                  fontSize: 13,
-                  transition: 'background .1s',
-                }}
-                onMouseEnter={e => { (e.currentTarget as HTMLLabelElement).style.background = '#1e3a52' }}
-                onMouseLeave={e => { (e.currentTarget as HTMLLabelElement).style.background = 'transparent' }}
-              >
-                <input
-                  id={id}
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggle(col.key)}
-                  style={{ accentColor: '#3b82f6', width: 15, height: 15, cursor: 'pointer' }}
-                />
+              <label key={col.key} htmlFor={id} role="option" aria-selected={checked} className={s.colItem}>
+                <input id={id} type="checkbox" checked={checked} onChange={() => toggle(col.key)} />
                 {col.label}
               </label>
             )
@@ -700,7 +671,7 @@ function ColPicker({ visible, onChange }: { visible: Set<ColKey>; onChange: (nex
   )
 }
 
-function TripRow({ trip, open, onToggle, token, refreshKey, canStart, onStart, onDismiss, visibleCols }: { trip: Trip; open: boolean; onToggle: () => void; token: string | null; refreshKey: number; canStart: boolean; onStart: (t: Trip) => void; onDismiss: (id: string) => void; visibleCols: Set<ColKey> }) {
+function TripRow({ trip, open, onToggle, onSelect, selected, token, refreshKey, canStart, onStart, onDismiss, visibleCols }: { trip: Trip; open: boolean; onToggle: () => void; onSelect: () => void; selected: boolean; token: string | null; refreshKey: number; canStart: boolean; onStart: (t: Trip) => void; onDismiss: (id: string) => void; visibleCols: Set<ColKey> }) {
   const [detailTab, setDetailTab] = useState<'map' | 'route'>('map')
   const { stops, loading: loadingStops } = useTripStops(trip.id, trip.doneStops, token, open, refreshKey)
   const meta = statusMeta(trip.status)
@@ -711,18 +682,20 @@ function TripRow({ trip, open, onToggle, token, refreshKey, canStart, onStart, o
   const progress = trip.totalStops > 0 ? Math.round((trip.doneStops / trip.totalStops) * 100) : 0
 
   return (
-    <li className={`${s.row} ${atRisk ? s.rowRisk : ''}`}>
-      <div className={s.rowMain}>
+    <li id={`trip-row-${trip.id}`} className={`${s.row} ${atRisk ? s.rowRisk : ''} ${selected ? s.rowSelected : ''}`}>
+      <div
+        className={`${s.rowMain} ${s.rowClickable}`}
+        onClick={e => { if (!(e.target as HTMLElement).closest('button, a, input, select')) onSelect() }}
+      >
         {/* Viaje */}
         {visibleCols.has('viaje') && (
           <div className={s.cell}>
-            <span className={s.num}>{String(trip.displayId).padStart(3, '0')}</span>
             <div className={s.stack}>
               <span className={s.folio}>
-                {trip.folio}
+                <button type="button" className={s.folioBtn} onClick={onSelect} aria-label={`Ver información del viaje ${trip.folio}`}>{trip.folio}</button>
                 {atRisk && <span className={s.warn} title="Viaje en riesgo"><IconWarn /></span>}
               </span>
-              <span className={s.sub}>{trip.clientName || '—'}</span>
+              <span className={s.sub}>#{String(trip.displayId).padStart(3, '0')} · {trip.clientName || '—'}</span>
               <span className={s.mono}>{[trip.vehicleName, trip.vehiclePlate].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ')}</span>
             </div>
           </div>
@@ -757,11 +730,10 @@ function TripRow({ trip, open, onToggle, token, refreshKey, canStart, onStart, o
               </span>
             </div>
             <div className={s.riskLine}>
-              <span className={s.riskLabel}>Avance</span>
               <div className={s.bar} role="progressbar" aria-label="Avance del viaje" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-                <div className={`${s.barFill} ${progress >= 100 ? s.fill_green : s.fill_blue}`} style={{ width: `${progress}%` }} />
+                <div className={`${s.barFill} ${progress >= 100 ? s.fill_green : s.fill_dark}`} style={{ width: `${progress}%` }} />
               </div>
-              <span className={s.riskNum}>{progress}%</span>
+              <span className={s.stopsText}>{trip.totalStops > 0 ? `${trip.doneStops} de ${trip.totalStops} paradas` : 'Sin paradas'}</span>
             </div>
             {trip.hideInMin !== null && (
               <div className={s.closedRow}>
@@ -803,7 +775,7 @@ function TripRow({ trip, open, onToggle, token, refreshKey, canStart, onStart, o
 
         {/* Horario */}
         {visibleCols.has('horario') && (
-          <div className={s.cell}>
+          <div className={`${s.cell} ${s.cellCol} ${s.cellTimes}`}>
             <dl className={s.times}>
               <dt>Programada</dt><dd>{fmtDateTime(trip.scheduledDeparture)}</dd>
               <dt>Real</dt>
@@ -813,6 +785,7 @@ function TripRow({ trip, open, onToggle, token, refreshKey, canStart, onStart, o
               </dd>
               <dt>ETA</dt><dd className={s.eta}>{fmtDateTime(trip.eta)}</dd>
             </dl>
+            {!trip.onSchedule && <span className={s.offPlan}><IconAlert />Fuera de horario</span>}
           </div>
         )}
 
@@ -823,17 +796,13 @@ function TripRow({ trip, open, onToggle, token, refreshKey, canStart, onStart, o
               <button
                 type="button"
                 className={s.startBtn}
-                title="Iniciar viaje"
                 aria-label={`Iniciar viaje ${trip.folio}`}
                 onClick={() => onStart(trip)}
               >
                 <IconPlay />
+                Iniciar
               </button>
             )}
-            <span className={`${s.pill} ${trip.onSchedule ? s.tone_green : s.tone_red}`}>
-              {trip.onSchedule ? <IconCheck /> : <IconAlert />}
-              {trip.onSchedule ? 'Cumple' : 'Incumple'}
-            </span>
             <button
               type="button"
               className={s.expandBtn}
@@ -918,11 +887,11 @@ export default function MonitoringContent() {
 
   const [visibleCols, setVisibleCols] = useState<Set<ColKey>>(readSavedCols)
   const [trips,   setTrips]   = useState<Trip[] | null>(null)
-  const [summary, setSummary] = useState<Summary>({ active: 0, atRisk: 0, logistic: 0, pending: 0 })
   const [lastOk,     setLastOk]     = useState<number | null>(null)
   const [error,      setError]      = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [open,       setOpen]       = useState<Set<string>>(new Set())
+  const [drawerId,   setDrawerId]   = useState<string | null>(null)
 
   const [fClient, setFClient] = useState('')
   const [fPlate,  setFPlate]  = useState('')
@@ -966,7 +935,6 @@ export default function MonitoringContent() {
       const raw: Record<string, unknown>[] = Array.isArray(json?.data) ? json.data : []
       const list = raw.map(normalizeTrip)
       setTrips(list)
-      setSummary(readSummary(raw[0], list))
       setLastOk(Date.now())
       setError(null)
     } catch (err) {
@@ -978,16 +946,15 @@ export default function MonitoringContent() {
   }, [token])
 
   // Carga inicial + refresco automático. Se pausa con la pestaña oculta.
+  const [refreshKey, setRefreshKey] = useState(0)
   useEffect(() => {
     load()
-    const id = setInterval(() => { if (!document.hidden) load(true) }, REFRESH_MS)
-    const onVisible = () => { if (!document.hidden) load(true) }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => { ctrlRef.current?.abort(); clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
+    const tick = () => { if (!document.hidden) { load(); setRefreshKey(k => k + 1) } }
+    const id = setInterval(tick, REFRESH_MS)
+    document.addEventListener('visibilitychange', tick)
+    return () => { ctrlRef.current?.abort(); clearInterval(id); document.removeEventListener('visibilitychange', tick) }
   }, [load])
 
-  // Refresco manual: recarga la lista y también las paradas de las filas abiertas
-  const [refreshKey, setRefreshKey] = useState(0)
   const handleManualRefresh = () => { setRefreshKey(k => k + 1); load(true) }
 
   // ── Iniciar viaje (antes en Asignación de Viajes) ─────────────────────────────
@@ -1052,33 +1019,48 @@ export default function MonitoringContent() {
   }, [trips, dismissed, fClient, fPlate, fDriver, fStatus, fDate, fQuery])
 
   const activeCount = (trips ?? []).filter(t => !dismissed.has(t.id)).length
+
+  const statusTabs = useMemo(() => {
+    const live = (trips ?? []).filter(t => !dismissed.has(t.id))
+    const counts = new Map<string, number>()
+    live.forEach(t => counts.set(t.status, (counts.get(t.status) ?? 0) + 1))
+    const keys = [...new Set([...STATUS_ORDER.filter(k => counts.has(k) || k === 'at_risk'), ...counts.keys()])]
+    if (fStatus && !keys.includes(fStatus)) keys.push(fStatus)
+    return [
+      { value: '', label: 'Todos', count: live.length },
+      ...keys.map(k => ({ value: k, label: statusMeta(k).label, count: counts.get(k) ?? 0 })),
+    ]
+  }, [trips, dismissed, fStatus])
+
+  const gridCols = ALL_COLS.filter(c => visibleCols.has(c.key)).map(c => COL_WIDTHS[c.key]).join(' ')
   const hasFilters = !!(fClient || fPlate || fDriver || fStatus || fDate || fQuery)
   const clearFilters = () => { setFClient(''); setFPlate(''); setFDriver(''); setFStatus(''); setFDate(''); setFQuery('') }
   const toggle = (id: string) => setOpen(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
 
   const failed = error !== null
 
+  const drawerTrip = drawerId ? (trips ?? []).find(t => t.id === drawerId) ?? null : null
+  const closeDrawer = useCallback(() => setDrawerId(null), [])
+  const showOnMap = (t: Trip) => {
+    setDrawerId(null)
+    setOpen(prev => new Set(prev).add(t.id))
+    setTimeout(() => document.getElementById(`trip-row-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }
+
   return (
     <div className={s.page}>
       <header className={s.header}>
         <div>
-          <h2 className={s.title}>
-            <span className={`${s.live} ${failed ? s.liveOff : ''}`} aria-hidden="true" />
-            Tablero de Monitoreo en Vivo
-          </h2>
+          <h2 className={s.title}>Monitoreo en vivo</h2>
           <p className={s.subtitle} aria-live="polite">
-            Centro de control logístico en tiempo real · <Updated lastOk={lastOk} failed={failed} />
+            <span className={`${s.live} ${failed ? s.liveOff : ''}`} aria-hidden="true" />
+            <span className={failed ? s.text_amber : s.liveText}>{failed ? 'Sin conexión' : 'En vivo'}</span>
+            <span>· <Updated lastOk={lastOk} failed={failed} /> · Se actualiza solo cada 5 min</span>
             {refreshing && <span className={s.refreshing} aria-label="Actualizando…"> ↻</span>}
           </p>
         </div>
 
         <div className={s.headerRight}>
-          <div className={s.chips} aria-label="Resumen de viajes">
-            <span className={s.chip}><i className={`${s.dot} ${s.dot_red}`} />En riesgo: <b>{summary.atRisk}</b></span>
-            <span className={s.chip}><i className={`${s.dot} ${s.dot_green}`} />Logístico: <b>{summary.logistic}</b></span>
-            <span className={s.chip}><i className={`${s.dot} ${s.dot_amber}`} />Pendientes: <b>{summary.pending}</b></span>
-            <span className={s.chip}>Viajes activos: <b>{summary.active}</b></span>
-          </div>
           <ColPicker visible={visibleCols} onChange={setVisibleCols} />
           <button
             type="button"
@@ -1098,67 +1080,73 @@ export default function MonitoringContent() {
 
       {error && <div className={s.alert} role="alert"><IconAlert />{error}</div>}
 
-      {/* Filtros */}
-      <section className={s.filters} aria-label="Filtros">
-        <select className={s.select} aria-label="Empresa" value={fClient} onChange={e => setFClient(e.target.value)}>
-          <option value="">Todas las empresas</option>
-          {options.clients.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        <select className={s.select} aria-label="Vehículo" value={fPlate} onChange={e => setFPlate(e.target.value)}>
-          <option value="">Todos los vehículos</option>
-          {options.vehicles.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        <select className={s.select} aria-label="Operador" value={fDriver} onChange={e => setFDriver(e.target.value)}>
-          <option value="">Todos los operadores</option>
-          {options.drivers.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        <select className={s.select} aria-label="Estado" value={fStatus} onChange={e => setFStatus(e.target.value)}>
-          <option value="">Todos los estados</option>
-          {options.statuses.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        <input className={`${s.input} ${s.date}`} type="date" aria-label="Fecha programada" value={fDate} onChange={e => setFDate(e.target.value)} />
-        <div className={s.search}>
-          <span className={s.searchIcon}><IconSearch /></span>
-          <input
-            className={`${s.input} ${s.searchInput}`}
-            type="search"
-            placeholder="Buscar folio, operador, placa…"
-            aria-label="Buscar viaje"
-            value={fQuery}
-            onChange={e => setFQuery(e.target.value)}
-          />
+      <section className={s.board} style={{ ['--cols' as string]: gridCols }}>
+        <div className={s.tabs} role="tablist" aria-label="Filtrar por estado">
+          {statusTabs.map(t => {
+            const on = fStatus === t.value
+            return (
+              <button
+                key={t.value || 'all'}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                className={`${s.tabBtn} ${on ? s.tabBtnOn : ''}`}
+                onClick={() => setFStatus(t.value)}
+              >
+                {t.label}
+                <span className={`${s.tabCount} ${t.value === 'at_risk' && t.count > 0 ? s.tabCountDanger : on ? s.tabCountOn : ''}`}>{t.count}</span>
+              </button>
+            )
+          })}
         </div>
+
+        <div className={s.toolbar}>
+          <label className={s.search}>
+            <span className={s.searchIcon}><IconSearch /></span>
+            <input
+              className={s.searchInput}
+              type="search"
+              placeholder="Buscar folio, placa, operador o ruta"
+              aria-label="Buscar viaje"
+              value={fQuery}
+              onChange={e => setFQuery(e.target.value)}
+            />
+          </label>
+          <FilterSelect label="Empresa" value={fClient} options={options.clients} onChange={setFClient} />
+          <FilterSelect label="Vehículo" value={fPlate} options={options.vehicles} onChange={setFPlate} />
+          <FilterSelect label="Operador" value={fDriver} options={options.drivers} onChange={setFDriver} />
+          <FilterDate value={fDate} onChange={setFDate} />
+          {hasFilters && <button type="button" className={s.clearAll} onClick={clearFilters}>Limpiar</button>}
+        </div>
+
+        <div className={s.colHead} aria-hidden="true">
+          {visibleCols.has('viaje')     && <span>Viaje</span>}
+          {visibleCols.has('operador')  && <span>Operador</span>}
+          {visibleCols.has('estado')    && <span>Estado y avance</span>}
+          {visibleCols.has('protocolo') && <span>Protocolo</span>}
+          {visibleCols.has('horario')   && <span>Horario</span>}
+          {visibleCols.has('acciones')  && <span className={s.colRight}>Acciones</span>}
+        </div>
+
+        {trips === null && !error && <p className={s.empty}>Cargando viajes…</p>}
+        {trips !== null && activeCount === 0 && (
+          <div className={s.empty}>
+            <strong>No hay viajes activos</strong>
+            <span>Cuando se asigne un viaje, aparecerá aquí.</span>
+          </div>
+        )}
+        {trips !== null && activeCount > 0 && visible.length === 0 && (
+          <div className={s.empty}>
+            <strong>Ningún viaje coincide con los filtros</strong>
+            {hasFilters && <button type="button" className={s.linkBtn} onClick={clearFilters}>Limpiar filtros</button>}
+          </div>
+        )}
+        {visible.length > 0 && (
+          <ul className={s.list}>
+            {visible.map(t => <TripRow key={t.id} trip={t} open={open.has(t.id)} onToggle={() => toggle(t.id)} onSelect={() => setDrawerId(t.id)} selected={drawerId === t.id} token={token} refreshKey={refreshKey} canStart={isAdmin} onStart={openStart} onDismiss={dismissTrip} visibleCols={visibleCols} />)}
+          </ul>
+        )}
       </section>
-
-      {/* Encabezado de columnas (solo visual) */}
-      <div className={s.colHead} aria-hidden="true">
-        {visibleCols.has('viaje')     && <span>Viaje</span>}
-        {visibleCols.has('operador')  && <span>Operador</span>}
-        {visibleCols.has('estado')    && <span>Estado y riesgo</span>}
-        {visibleCols.has('protocolo') && <span>Protocolo</span>}
-        {visibleCols.has('horario')   && <span>Horario</span>}
-        {visibleCols.has('acciones')  && <span className={s.colRight}>Acciones</span>}
-      </div>
-
-      {/* Lista */}
-      {trips === null && !error && <p className={s.empty}>Cargando viajes…</p>}
-      {trips !== null && activeCount === 0 && (
-        <div className={s.empty}>
-          <strong>No hay viajes activos</strong>
-          <span>Cuando se asigne un viaje, aparecerá aquí.</span>
-        </div>
-      )}
-      {trips !== null && activeCount > 0 && visible.length === 0 && (
-        <div className={s.empty}>
-          <strong>Ningún viaje coincide con los filtros</strong>
-          {hasFilters && <button type="button" className={s.linkBtn} onClick={clearFilters}>Limpiar filtros</button>}
-        </div>
-      )}
-      {visible.length > 0 && (
-        <ul className={s.list}>
-          {visible.map(t => <TripRow key={t.id} trip={t} open={open.has(t.id)} onToggle={() => toggle(t.id)} token={token} refreshKey={refreshKey} canStart={isAdmin} onStart={openStart} onDismiss={dismissTrip} visibleCols={visibleCols} />)}
-        </ul>
-      )}
 
       {/* ── Modal: Iniciar viaje ── */}
       {startTrip && isAdmin && (
@@ -1195,17 +1183,22 @@ export default function MonitoringContent() {
         </div>
       )}
 
-      {/* ── Toast ── */}
-      {toast && (
-        <div role="status" style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          background: '#16a34a', color: '#fff',
-          padding: '12px 20px', borderRadius: 10,
-          fontWeight: 500, fontSize: 14, boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
-        }}>
-          ✓ {toast}
-        </div>
+      {drawerTrip && (
+        <TripDrawer
+          trip={drawerTrip}
+          token={token}
+          statusLabel={statusMeta(drawerTrip.status).label}
+          statusTone={statusMeta(drawerTrip.status).tone}
+          riskTone={riskTone(drawerTrip.riskScore)}
+          canStart={isAdmin}
+          onStart={t => openStart(t)}
+          onShowMap={showOnMap}
+          onClose={closeDrawer}
+        />
       )}
+
+      {/* ── Toast ── */}
+      <Toast message={toast} />
     </div>
   )
 }

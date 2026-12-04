@@ -3,6 +3,11 @@ import { useAuth } from '../context/AuthContext'
 import m  from './UsersModal.module.css'        // modales (mismo diseño que Usuarios)
 import ui from './UsersView.module.css'        // layout, filtros, paginación
 import dc from './DriversContent.module.css'  // estilos específicos de la tabla
+import { API } from '../config'
+import Toast from './Toast'
+import FieldError from './FieldError'
+import { apiMessage, collect, focusFirstError, invalid, rules, withoutError } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Driver {
@@ -41,7 +46,6 @@ const EMPTY_FORM: DriverForm = {
   notes: '',
 }
 
-const API = 'http://localhost:8084'
 const PAGE_SIZE = 8
 
 // Límites de caracteres del formulario
@@ -197,7 +201,7 @@ function toPayload(form: DriverForm) {
     employee_number: form.employee_number.trim(),
     license_number:  form.license_number.trim(),
     phone:           form.phone.trim() || null,
-    phone_secondary: form.phone_secondary.trim() || null,
+    phone_secondary: form.phone_secondary.trim(),
     license_expiry:  form.license_expiry || null,
     notes:           form.notes.trim() || null,
   }
@@ -420,6 +424,7 @@ export default function DriversContent() {
   const [detailTab,   setDetailTab]  = useState<'info' | 'trips' | 'docs'>('info')
   const [form,        setForm]       = useState<DriverForm>(EMPTY_FORM)
   const [formError,   setFormError]  = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting,  setSubmitting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [toast,       setToast]      = useState<string | null>(null)
@@ -526,6 +531,7 @@ export default function DriversContent() {
     setRemovePhoto(false)
     resetLicenses()
     setFormError(null)
+    setFieldErrors({})
     setSelected(null)
     setModal('create')
   }
@@ -545,6 +551,7 @@ export default function DriversContent() {
       notes: driver.notes ?? '',   // sin notas → campo vacío al editar
     })
     setFormError(null)
+    setFieldErrors({})
     setModal('edit')
   }
   const openView = (driver: Driver) => {
@@ -593,38 +600,30 @@ export default function DriversContent() {
   // Acepta: +52 55 1234 5678 | 5512345678 | +525512345678 | 55 1234-5678, etc.
   // Regla: prefijo de país opcional (+1..+99) + exactamente 10 dígitos
 
-  function isValidPhone(val: string): boolean {
-    if (!val.trim()) return true           // opcional
-    const digits = val.replace(/\D/g, '')
-    // con lada: 12-13 dígitos totales (2 lada + 10 número)
-    // sin lada: exactamente 10
-    if (digits.length === 10) return true
-    if (digits.length >= 11 && digits.length <= 13) return true
-    return false
+  function validateForm(): FieldErrors {
+    return collect({
+      name: [rules.required(form.name, 'El nombre completo'), rules.minLen(form.name, 3, 'El nombre'), rules.maxLen(form.name, MAX_NAME, 'El nombre')],
+      employee_number: [rules.required(form.employee_number, 'El número de empleado'), rules.maxLen(form.employee_number, MAX_EMPLOYEE, 'El número de empleado')],
+      license_number: [rules.required(form.license_number, 'El número de licencia'), rules.maxLen(form.license_number, MAX_LICENSE, 'El número de licencia')],
+      license_expiry: [rules.required(form.license_expiry, 'El vencimiento de la licencia'), rules.date(form.license_expiry, 'El vencimiento')],
+      phone: [rules.required(form.phone, 'El teléfono principal'), rules.phone(form.phone, 'El teléfono principal')],
+      phone_secondary: [rules.phone(form.phone_secondary, 'El teléfono secundario'), form.phone_secondary.trim() && form.phone_secondary.replace(/\D/g, '') === form.phone.replace(/\D/g, '') ? 'El teléfono secundario no puede ser igual al principal' : ''],
+      notes: [rules.maxLen(form.notes, MAX_NOTES, 'Las notas')],
+    })
   }
 
-  function validateForm(): string | null {
-    if (!form.name.trim())            return 'El nombre completo es requerido'
-    if (!form.employee_number.trim()) return 'El número de empleado es requerido'
-    if (!form.license_number.trim())  return 'El número de licencia es requerido'
-    if (!form.license_expiry)         return 'El vencimiento de licencia es requerido'
-    if (form.name.trim().length > MAX_NAME)             return `El nombre no puede exceder ${MAX_NAME} caracteres`
-    if (form.employee_number.trim().length > MAX_EMPLOYEE) return `El número de empleado no puede exceder ${MAX_EMPLOYEE} caracteres`
-    if (form.license_number.trim().length > MAX_LICENSE)   return `El número de licencia no puede exceder ${MAX_LICENSE} caracteres`
-    if (form.notes.trim().length > MAX_NOTES)           return `Las notas no pueden exceder ${MAX_NOTES} caracteres`
-    if (!form.phone.trim())           return 'El teléfono principal es requerido'
-    if (!isValidPhone(form.phone))
-      return 'El teléfono principal debe tener 10 dígitos más lada (ej. +52 55 1234 5678)'
-    if (form.phone_secondary.trim() && !isValidPhone(form.phone_secondary))
-      return 'El teléfono secundario debe tener 10 dígitos más lada'
-    return null
+  const setField = (field: keyof DriverForm, value: string) => {
+    setForm(f => ({ ...f, [field]: value }))
+    setFieldErrors(x => withoutError(x, field))
   }
 
   // ── Submit ───────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
-    const validationError = validateForm()
-    if (validationError) {
-      setFormError(validationError)
+    const found = validateForm()
+    setFieldErrors(found)
+    if (Object.keys(found).length) {
+      setFormError(Object.keys(found).length > 1 ? `Revisa los ${Object.keys(found).length} campos marcados en rojo` : null)
+      focusFirstError(found)
       return
     }
     setSubmitting(true)
@@ -644,9 +643,11 @@ export default function DriversContent() {
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ ...toPayload(form), photo_id, license_front_id, license_back_id }),
         })
-        if (res.status === 409) throw new Error('Ya existe un conductor con esos datos')
-        if (res.status === 400) throw new Error('Alguna imagen no es válida o no se pudo procesar')
-        if (!res.ok) throw new Error('No se pudo crear el conductor')
+        if (!res.ok) {
+          const body = await res.json().catch(() => null)
+          if (res.status === 409) throw new Error('Ya existe un conductor con ese nombre, número de empleado o licencia')
+          throw new Error(apiMessage(body, 'No se pudo crear el conductor'))
+        }
       } else if (modal === 'edit' && selected) {
         // 1. Subir solo lo que cambió, en paralelo
         const [photo_id, license_front_id, license_back_id] = await Promise.all([
@@ -669,9 +670,11 @@ export default function DriversContent() {
             remove_license_back:  removeBack  && !licenseBack,
           }),
         })
-        if (res.status === 409) throw new Error('Ya existe un conductor con esos datos')
-        if (res.status === 400) throw new Error('Alguna imagen no es válida o expiró, vuelve a subirla')
-        if (!res.ok) throw new Error('No se pudo actualizar el conductor')
+        if (!res.ok) {
+          const body = await res.json().catch(() => null)
+          if (res.status === 409) throw new Error('Ya existe un conductor con ese nombre, número de empleado o licencia')
+          throw new Error(apiMessage(body, 'No se pudo actualizar el conductor'))
+        }
       }
       await fetchDrivers()
       closeModal()
@@ -693,12 +696,15 @@ export default function DriversContent() {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       })
-      if (!res.ok) throw new Error('No se pudo eliminar el conductor')
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        throw new Error(apiMessage(body, 'No se pudo eliminar el conductor'))
+      }
       await fetchDrivers()
       closeModal()
       showToast('Conductor eliminado correctamente')
-    } catch {
-      setDeleteError('Ocurrió un error al intentar eliminar el conductor.')
+    } catch (e: unknown) {
+      setDeleteError(e instanceof Error ? e.message : 'Ocurrió un error al intentar eliminar el conductor.')
     } finally {
       setSubmitting(false)
     }
@@ -968,33 +974,37 @@ export default function DriversContent() {
 
               {/* Columna derecha: datos */}
               <div className={dc.fields}>
-                <div className={m.field}>
+                <div className={m.field} data-field="name">
                   <label className={m.label} htmlFor="dm-name">Nombre completo<span className={m.req}>*</span></label>
-                  <input id="dm-name" className={m.input} type="text" autoFocus
+                  <input id="dm-name" className={`${m.input} ${invalid(fieldErrors, 'name')}`} type="text" autoFocus
                     placeholder="Ej. Juan Pérez Ramírez" maxLength={MAX_NAME}
                     value={form.name}
-                    onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+                    onChange={e => setField('name', e.target.value)} />
+                  <FieldError message={fieldErrors.name} />
                 </div>
 
-                <div className={m.field}>
+                <div className={m.field} data-field="employee_number">
                   <label className={m.label} htmlFor="dm-emp">Número de empleado<span className={m.req}>*</span></label>
-                  <input id="dm-emp" className={m.input} type="text" placeholder="EMP-1017" maxLength={MAX_EMPLOYEE}
+                  <input id="dm-emp" className={`${m.input} ${invalid(fieldErrors, 'employee_number')}`} type="text" placeholder="EMP-1017" maxLength={MAX_EMPLOYEE}
                     value={form.employee_number}
-                    onChange={e => setForm(f => ({ ...f, employee_number: e.target.value }))} />
+                    onChange={e => setField('employee_number', e.target.value)} />
+                  <FieldError message={fieldErrors.employee_number} />
                 </div>
 
                 <div className={dc.twoCols}>
-                  <div className={m.field}>
+                  <div className={m.field} data-field="license_number">
                     <label className={m.label} htmlFor="dm-lic">Número de licencia de conducir<span className={m.req}>*</span></label>
-                    <input id="dm-lic" className={m.input} type="text" placeholder="LFC-0000000" maxLength={MAX_LICENSE}
+                    <input id="dm-lic" className={`${m.input} ${invalid(fieldErrors, 'license_number')}`} type="text" placeholder="LFC-0000000" maxLength={MAX_LICENSE}
                       value={form.license_number}
-                      onChange={e => setForm(f => ({ ...f, license_number: e.target.value }))} />
+                      onChange={e => setField('license_number', e.target.value)} />
+                    <FieldError message={fieldErrors.license_number} />
                   </div>
-                  <div className={m.field}>
+                  <div className={m.field} data-field="license_expiry">
                     <label className={m.label} htmlFor="dm-exp">Vencimiento de licencia<span className={m.req}>*</span></label>
-                    <input id="dm-exp" className={`${m.input} ${dc.dateInput}`} type="date"
+                    <input id="dm-exp" className={`${m.input} ${dc.dateInput} ${invalid(fieldErrors, 'license_expiry')}`} type="date"
                       value={form.license_expiry}
-                      onChange={e => setForm(f => ({ ...f, license_expiry: e.target.value }))} />
+                      onChange={e => setField('license_expiry', e.target.value)} />
+                    <FieldError message={fieldErrors.license_expiry} />
                   </div>
                 </div>
 
@@ -1025,34 +1035,40 @@ export default function DriversContent() {
                   <span className={m.label}>Teléfonos<span className={m.req}>*</span></span>
                   <p className={m.hint}>Lada + 10 dígitos · ej. +52 55 1234 5678</p>
 
-                  <div className={dc.phoneRow}>
-                    <div className={dc.phoneInputWrap}>
-                      <IconPhone />
-                      <input className={m.input} type="tel" aria-label="Teléfono principal" aria-required="true"
-                        placeholder="+52 55 1234 5678"
-                        value={form.phone}
-                        onChange={e => setForm(f => ({ ...f, phone: limitPhone(e.target.value, f.phone) }))} />
+                  <div data-field="phone">
+                    <div className={dc.phoneRow}>
+                      <div className={dc.phoneInputWrap}>
+                        <IconPhone />
+                        <input className={`${m.input} ${invalid(fieldErrors, 'phone')}`} type="tel" aria-label="Teléfono principal" aria-required="true"
+                          placeholder="+52 55 1234 5678"
+                          value={form.phone}
+                          onChange={e => setField('phone', limitPhone(e.target.value, form.phone))} />
+                      </div>
+                      <span className={`${dc.phoneTag} ${dc.phoneTagPrimary}`}><IconStar /> Principal</span>
                     </div>
-                    <span className={`${dc.phoneTag} ${dc.phoneTagPrimary}`}><IconStar /> Principal</span>
+                    <FieldError message={fieldErrors.phone} />
                   </div>
 
-                  <div className={dc.phoneRow}>
-                    <div className={dc.phoneInputWrap}>
-                      <IconPhone />
-                      <input className={m.input} type="tel" aria-label="Teléfono secundario"
-                        placeholder="+52 55 8765 4321"
-                        value={form.phone_secondary}
-                        onChange={e => setForm(f => ({ ...f, phone_secondary: limitPhone(e.target.value, f.phone_secondary) }))} />
+                  <div data-field="phone_secondary">
+                    <div className={dc.phoneRow}>
+                      <div className={dc.phoneInputWrap}>
+                        <IconPhone />
+                        <input className={`${m.input} ${invalid(fieldErrors, 'phone_secondary')}`} type="tel" aria-label="Teléfono secundario"
+                          placeholder="+52 55 8765 4321"
+                          value={form.phone_secondary}
+                          onChange={e => setField('phone_secondary', limitPhone(e.target.value, form.phone_secondary))} />
+                      </div>
+                      <span className={dc.phoneTag}>Secundario</span>
                     </div>
-                    <span className={dc.phoneTag}>Secundario</span>
+                    <FieldError message={fieldErrors.phone_secondary} />
                   </div>
                 </div>
 
-                <div className={m.field}>
+                <div className={m.field} data-field="notes">
                   <label className={m.label} htmlFor="dm-notes">Notas</label>
-                  <textarea id="dm-notes" className={dc.textarea} rows={3} maxLength={MAX_NOTES}
+                  <textarea id="dm-notes" className={`${dc.textarea} ${invalid(fieldErrors, 'notes')}`} rows={3} maxLength={MAX_NOTES}
                     value={form.notes}
-                    onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
+                    onChange={e => setField('notes', e.target.value)} />
                   <p className={`${m.hint} ${dc.notesHint}`}>
                     <span>Opcional. Certificaciones, restricciones o comentarios.</span>
                     <span>{form.notes.length}/{MAX_NOTES}</span>
@@ -1224,6 +1240,9 @@ export default function DriversContent() {
                 ¿Estás seguro de que deseas eliminar a <strong>{selected.name}</strong>?
                 Esta acción no se puede deshacer.
               </p>
+              <p className={m.warnNote}>
+                También se eliminarán los viajes que tenga asignados, incluido su historial.
+              </p>
               {deleteError && <p className={m.error} role="alert">{deleteError}</p>}
             </div>
             <div className={m.footer}>
@@ -1238,18 +1257,7 @@ export default function DriversContent() {
       )}
 
       {/* ── Toast ── */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: '24px', right: '24px',
-          background: '#22c55e', color: '#fff',
-          padding: '12px 20px', borderRadius: '8px',
-          fontWeight: 500, fontSize: '14px',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          zIndex: 9999,
-        }}>
-          ✓ {toast}
-        </div>
-      )}
+      <Toast message={toast} />
     </>
   )
 }

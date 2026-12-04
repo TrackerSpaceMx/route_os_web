@@ -7,7 +7,10 @@ import DriversContent from '../components/DriversContent'
 import TripAssignmentContent from '../components/TripAssignmentContent'
 import MonitoringContent from '../components/MonitoringContent'
 import ProtocolsContent from '../components/ProtocolsContent'
-import Sidebar, { VIEW_TITLES } from '../components/Sidebar'
+import RouteEditModal from '../components/RouteEditModal'
+import Toast from '../components/Toast'
+import Sidebar, { VIEW_TITLES, VIEW_GROUPS } from '../components/Sidebar'
+import Topbar from '../components/Topbar'
 import type { View } from '../components/Sidebar'
 import { MapContainer, TileLayer, Marker, Polyline, Tooltip, useMapEvents, useMap } from 'react-leaflet'
 import L from 'leaflet'
@@ -16,8 +19,10 @@ import cv from './RouteConfigView.module.css'
 import ui from '../components/UsersView.module.css'   // layout, filtros, tabla, paginación (mismo diseño que Conductores/Puntos)
 import m  from '../components/UsersModal.module.css'  // modales
 import 'leaflet/dist/leaflet.css';
-
-const API = 'http://localhost:8084'
+import { API } from '../config'
+import FieldError from '../components/FieldError'
+import { apiMessage, focusFirstError, invalid, rules } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 
 // Fix leaflet icons
 delete (L.Icon.Default.prototype as any)._getIconUrl
@@ -31,11 +36,6 @@ L.Icon.Default.mergeOptions({
 const IconRoute = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
     <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" fill="currentColor"/>
-  </svg>
-)
-const IconBell = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
   </svg>
 )
 const IconSearch = () => (
@@ -58,15 +58,15 @@ function HomeContent() {
       </div>
       <div className={styles.statsGrid}>
         <div className={styles.statCard}>
-          <span className={styles.dot} style={{ background: '#22c55e' }} />
+          <span className={styles.dot} style={{ background: '#16a34a' }} />
           <div><p className={styles.statValue}>1,240</p><p className={styles.statLabel}>Vehículos en línea</p></div>
         </div>
         <div className={styles.statCard}>
-          <span className={styles.dot} style={{ background: '#60a5fa' }} />
+          <span className={styles.dot} style={{ background: '#2563eb' }} />
           <div><p className={styles.statValue}>98.6%</p><p className={styles.statLabel}>Cumplimiento de ruta hoy</p></div>
         </div>
         <div className={styles.statCard}>
-          <span className={styles.dot} style={{ background: '#facc15' }} />
+          <span className={styles.dot} style={{ background: '#d97706' }} />
           <div><p className={styles.statValue}>47</p><p className={styles.statLabel}>Rutas activas ahora</p></div>
         </div>
       </div>
@@ -94,16 +94,6 @@ function MapClickHandler({ onMapClick }: { onMapClick: (lat: number, lng: number
 function FlyToWaypoint({ lat, lng }: { lat: number; lng: number }) {
   const map = useMap()
   useEffect(() => { if (lat && lng) map.flyTo([lat, lng], 14, { duration: 0.8 }) }, [lat, lng, map])
-  return null
-}
-
-function FitBounds({ positions }: { positions: [number, number][] }) {
-  const map = useMap()
-  useEffect(() => {
-    if (positions.length < 2) return
-    const bounds = L.latLngBounds(positions)
-    map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16, animate: true })
-  }, [positions.length]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
 }
 
@@ -145,12 +135,12 @@ const midpointIcon = L.divIcon({
 
 // ── Muestra puntos existentes en el mapa al hacer zoom ───────────────────────
 interface PointData2 { point_id: string; point_name: string; category: string; coordinates: [number, number]; radius: number }
-function MapPoints({
+function MapPoints<T extends PointData2>({
   points, waypoints, onAdd
 }: {
-  points: PointData2[]
+  points: T[]
   waypoints: { point_id?: string }[]
-  onAdd: (p: PointData2) => void
+  onAdd: (p: T) => void
 }) {
   const map = useMap()
   const [zoom, setZoom] = useState(map.getZoom())
@@ -203,7 +193,7 @@ function CorridorPolyline({ positions, widthMeters }: { positions: [number, numb
   return (
     <Polyline
       positions={positions}
-      pathOptions={{ color: '#3b82f6', weight, opacity: 0.35, lineCap: 'round', lineJoin: 'round' }}
+      pathOptions={{ color: '#1d4ed8', weight, opacity: 0.35, lineCap: 'round', lineJoin: 'round' }}
     />
   )
 }
@@ -254,6 +244,9 @@ const IconEye = () => (
   </svg>
 )
 
+const IconEditRoute = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+)
 const IconTrash = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
     <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6h16Z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
@@ -289,6 +282,8 @@ function MyRoutesContent({ onCreateNew, reloadToken, isAdmin }: { onCreateNew: (
   const [waypointsError,   setWaypointsError]   = useState<string | null>(null)
 
   const [deleteRoute,   setDeleteRoute]   = useState<RouteSummary | null>(null)
+  const [editRoute,     setEditRoute]     = useState<RouteSummary | null>(null)
+  const [toast,         setToast]         = useState<string | null>(null)
   const [deleting,      setDeleting]      = useState(false)
   const [deleteError,   setDeleteError]   = useState<string | null>(null)
 
@@ -467,6 +462,14 @@ function MyRoutesContent({ onCreateNew, reloadToken, isAdmin }: { onCreateNew: (
                             <IconEye />
                           </button>
                           <button
+                            className={ui.action}
+                            title="Editar ruta"
+                            aria-label={`Editar ${route.route_name}`}
+                            onClick={() => setEditRoute(route)}
+                          >
+                            <IconEditRoute />
+                          </button>
+                          <button
                             className={`${ui.action} ${ui.actionDanger}`}
                             title="Eliminar ruta"
                             aria-label={`Eliminar ${route.route_name}`}
@@ -536,7 +539,7 @@ function MyRoutesContent({ onCreateNew, reloadToken, isAdmin }: { onCreateNew: (
             </div>
             <div className={m.body}>
               {waypointsLoading ? (
-                <div style={{ textAlign: 'center', padding: '24px 0', color: '#8b97ad' }}>
+                <div style={{ textAlign: 'center', padding: '24px 0', color: '#6b7280' }}>
                   <span className={ui.spinner} />Cargando puntos...
                 </div>
               ) : waypointsError ? (
@@ -550,20 +553,20 @@ function MyRoutesContent({ onCreateNew, reloadToken, isAdmin }: { onCreateNew: (
                       key={wp.waypoint_id}
                       style={{
                         display: 'flex', alignItems: 'center', gap: '12px',
-                        padding: '10px 12px', background: '#222527',
-                        border: '1px solid #27374c', borderRadius: '8px',
+                        padding: '10px 12px', background: '#f9fafb',
+                        border: '1px solid #e6e8ec', borderRadius: '8px',
                       }}
                     >
                       <div
                         style={{
                           width: '26px', height: '26px', borderRadius: '50%',
-                          background: '#0f2233', color: '#38BDF8', fontSize: '12px', fontWeight: 700,
+                          background: '#eff6ff', color: '#1d4ed8', fontSize: '12px', fontWeight: 700,
                           display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                         }}
                       >
                         {wp.waypoint_order}
                       </div>
-                      <span style={{ color: '#f1f5f9', fontSize: '13.5px' }}>{wp.waypoint_label}</span>
+                      <span style={{ color: '#111827', fontSize: '13.5px' }}>{wp.waypoint_label}</span>
                     </div>
                   ))}
                 </div>
@@ -571,10 +574,31 @@ function MyRoutesContent({ onCreateNew, reloadToken, isAdmin }: { onCreateNew: (
             </div>
             <div className={m.footer}>
               <button type="button" className={`${m.btn} ${m.btnGhost}`} onClick={closeWaypoints}>Cerrar</button>
+              {isAdmin && (
+                <button type="button" className={`${m.btn} ${m.btnPrimary}`} onClick={() => { const r = viewRoute; closeWaypoints(); setEditRoute(r) }}>
+                  <IconEditRoute /> Editar ruta
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
+
+      {editRoute && (
+        <RouteEditModal
+          routeId={editRoute.route_id}
+          otherNames={routes.filter(r => r.route_id !== editRoute.route_id).map(r => r.route_name.trim().toLowerCase())}
+          onClose={() => setEditRoute(null)}
+          onSaved={name => {
+            setEditRoute(null)
+            setToast(`Ruta "${name}" actualizada correctamente`)
+            setTimeout(() => setToast(null), 3000)
+            fetchRoutes()
+          }}
+        />
+      )}
+
+      <Toast message={toast} />
     </>
   )
 }
@@ -617,7 +641,17 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
   // Campos del encabezado que se envían en POST /routes (ver confirmFinalize).
   interface ClientOption { id: string | number; name: string }
   const [clients,   setClients]   = useState<ClientOption[]>([])
+  const [clientsState, setClientsState] = useState<'loading' | 'ok' | 'error'>('loading')
   const [clientId,  setClientId]  = useState('')
+  const [routeNames, setRouteNames] = useState<string[]>([])
+  const [finalizeErrors, setFinalizeErrors] = useState<FieldErrors>({})
+
+  useEffect(() => {
+    fetch(`${API}/routes`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.status === 204 ? { data: [] } : r.ok ? r.json() : { data: [] })
+      .then((d: { data?: { route_name?: string }[] }) => setRouteNames((d.data ?? []).map(x => String(x.route_name ?? '').trim().toLowerCase())))
+      .catch(() => {})
+  }, [token])
 
   // Load existing points
   useEffect(() => {
@@ -630,13 +664,18 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
   // Load companies (mismo endpoint que Usuarios)
   useEffect(() => {
     fetch(`${API}/clients-assinged`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.ok ? r.json() : { data: [] })
+      .then(async r => {
+        if (r.status === 204) return { data: [] }
+        if (!r.ok) throw new Error(String(r.status))
+        return r.json()
+      })
       .then((d: { data?: ClientOption[] }) => {
         const list = Array.isArray(d.data) ? d.data : []
         setClients(list)
+        setClientsState('ok')
         if (list.length === 1) setClientId(String(list[0].id))
       })
-      .catch(() => {})
+      .catch(() => setClientsState('error'))
   }, [token])
 
   const filteredPoints = points.filter(p =>
@@ -826,12 +865,18 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
 
   const openFinalize = () => {
     setSubmitted(true)
-    if (!routeName.trim())             return setSaveMsg({ type: 'err', text: 'Escribe un nombre para la ruta.' })
-    if (clients.length > 0 && !clientId) return setSaveMsg({ type: 'err', text: 'Selecciona una empresa.' })
-    if (waypoints.length < 2)          return setSaveMsg({ type: 'err', text: 'Agrega al menos 2 puntos a la ruta.' })
+    const found: FieldErrors = {}
+    if (nameError) found.route_name = nameError
+    if (clientError) found.route_company = clientError
+    if (waypoints.length < 2) found.route_points = 'Agrega al menos 2 puntos a la ruta'
+    if (Object.keys(found).length) {
+      focusFirstError(found)
+      return setSaveMsg({ type: 'err', text: Object.keys(found).length > 1 ? `Revisa los ${Object.keys(found).length} campos marcados en rojo.` : Object.values(found)[0] + '.' })
+    }
 
     setSaveMsg(null)
     setFinalizeError(null)
+    setFinalizeErrors({})
     setFinalizeRows(waypoints.map(w => ({
       id: w.id,
       name: w.name,
@@ -847,18 +892,33 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
 
   const updateFinalizeRow = (id: number, field: keyof FinalizeRow, value: string) => {
     setFinalizeRows(rows => rows.map(r => r.id === id ? { ...r, [field]: value } : r))
+    setFinalizeErrors(x => {
+      const key = `fin_${field === 'radius' ? 'rad' : field}_${id}`
+      if (!x[key]) return x
+      const n = { ...x }; delete n[key]; return n
+    })
   }
 
   const confirmFinalize = async () => {
+    const found: FieldErrors = {}
+    const existing = new Set(points.map(p => p.point_name.trim().toLowerCase()))
+    const seen = new Map<string, number>()
     for (const r of finalizeRows) {
-      if (!r.name.trim()) {
-        setFinalizeError('Todos los puntos deben tener un nombre.')
-        return
-      }
-      if (r.isNew && (!r.radius.trim() || isNaN(Number(r.radius)) || Number(r.radius) <= 0)) {
-        setFinalizeError('El radio de los puntos nuevos debe ser un número mayor a 0.')
-        return
-      }
+      if (!r.isNew) continue
+      const n = r.name.trim().toLowerCase()
+      const nameMsg = rules.required(r.name, 'El nombre') || rules.maxLen(r.name, 255, 'El nombre')
+        || (existing.has(n) ? 'Ya existe un punto de interés con ese nombre' : '')
+        || (seen.has(n) ? 'Hay otro punto nuevo con el mismo nombre' : '')
+      if (nameMsg) found[`fin_name_${r.id}`] = nameMsg
+      seen.set(n, r.id)
+      const radMsg = rules.required(r.radius, 'El radio') || rules.integer(r.radius, 'El radio') || rules.number(r.radius, 'El radio', 10, 20000)
+      if (radMsg) found[`fin_rad_${r.id}`] = radMsg
+    }
+    setFinalizeErrors(found)
+    if (Object.keys(found).length) {
+      setFinalizeError(Object.keys(found).length > 1 ? `Revisa los ${Object.keys(found).length} campos marcados en rojo.` : null)
+      focusFirstError(found)
+      return
     }
 
     setFinalizing(true)
@@ -884,9 +944,11 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
           })
           if (!res.ok) {
             if (res.status === 409) {
-              throw new Error(`El punto "${r.name}" ya existe. Elige otro nombre y vuelve a intentarlo.`)
+              setFinalizeErrors({ [`fin_name_${r.id}`]: 'Ya existe un punto de interés con ese nombre' })
+              throw new Error(`El punto "${r.name}" ya existe. Cambia su nombre y vuelve a intentarlo.`)
             }
-            throw new Error(`No se pudo crear el punto "${r.name}" (código ${res.status}).`)
+            const body = await res.json().catch(() => null)
+            throw new Error(`No se pudo crear el punto "${r.name}": ${apiMessage(body, `código ${res.status}`)}`)
           }
 
           const created = await res.json().catch(() => null) as { data?: { point_id?: string }; point_id?: string } | null
@@ -933,7 +995,10 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
         body: JSON.stringify(body),
       })
       if (res.status === 409) throw new Error(`Ya existe una ruta llamada "${routeName.trim()}". Elige otro nombre y vuelve a intentarlo.`)
-      if (!res.ok) throw new Error(`Error al guardar (${res.status})`)
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null)
+        throw new Error(apiMessage(errBody, `No se pudo guardar la ruta (código ${res.status})`))
+      }
 
       setShowFinalize(false)
       setSaveMsg({ type: 'ok', text: '¡Ruta guardada correctamente!' })
@@ -946,8 +1011,15 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
   }
 
   const polyline: [number, number][] = waypoints.map(w => [w.lat, w.lng])
-  const nameMissing    = submitted && !routeName.trim()
-  const clientMissing  = submitted && clients.length > 0 && !clientId
+  const nameError = rules.required(routeName, 'El nombre de la ruta')
+    || rules.maxLen(routeName, 255, 'El nombre de la ruta')
+    || (routeNames.includes(routeName.trim().toLowerCase()) ? 'Ya existe una ruta con ese nombre' : '')
+  const clientError = clientsState === 'loading' ? 'Espera a que carguen las empresas'
+    : clientsState === 'error' ? 'No se pudieron cargar las empresas de FullTrack; revisa las llaves de la cuenta'
+    : clients.length === 0 ? 'No hay empresas disponibles para tu usuario en FullTrack'
+    : !clientId ? 'Selecciona una empresa' : ''
+  const nameMissing    = submitted && !!nameError
+  const clientMissing  = submitted && !!clientError
   const pointsMissing  = submitted && waypoints.length < 2
 
   const goTo = (wp: Waypoint) => { setFlyTo([wp.lat, wp.lng]); setExpanded(wp.id) }
@@ -974,7 +1046,7 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
         </div>
         <div className={cv.cardBody}>
           <div className={cv.grid}>
-            <div className={`${cv.field} ${cv.span2}`}>
+            <div className={`${cv.field} ${cv.span2}`} data-field="route_name">
               <label className={cv.label} htmlFor="route-name">Nombre de la ruta<span className={cv.req}>*</span></label>
               <input
                 id="route-name"
@@ -984,12 +1056,12 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                 onChange={e => setRouteName(e.target.value)}
                 aria-invalid={nameMissing}
               />
-              {nameMissing && <p className={cv.error}>Escribe un nombre para la ruta</p>}
+              {nameMissing && <FieldError message={nameError} />}
             </div>
 
-            <div className={cv.field}>
+            <div className={cv.field} data-field="route_company">
               <label className={cv.label} htmlFor="route-company">
-                Empresa{clients.length > 0 && <span className={cv.req}>*</span>}
+                Empresa<span className={cv.req}>*</span>
               </label>
               <div className={cv.inputWrap}>
                 <span className={cv.inputIcon}>
@@ -1005,11 +1077,13 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                   disabled={clients.length === 0}
                   aria-invalid={clientMissing}
                 >
-                  <option value="">{clients.length === 0 ? 'Sin empresas disponibles' : 'Selecciona una empresa'}</option>
+                  <option value="">{clientsState === 'loading' ? 'Cargando empresas…' : clients.length === 0 ? 'Sin empresas disponibles' : 'Selecciona una empresa'}</option>
                   {clients.map(c => <option key={String(c.id)} value={String(c.id)}>{c.name}</option>)}
                 </select>
               </div>
-              {clientMissing && <p className={cv.error}>Selecciona una empresa</p>}
+              {clientMissing
+                ? <FieldError message={clientError} />
+                : clientsState === 'error' && <p className={cv.hint}>No se pudieron cargar las empresas de FullTrack.</p>}
             </div>
 
             <div className={cv.field}>
@@ -1099,7 +1173,7 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                         style={{
                           display: 'flex', alignItems: 'center', gap: 6,
                           background: 'none', border: 'none', cursor: 'pointer',
-                          color: '#60a5fa', fontSize: 12.5, padding: '2px 0',
+                          color: '#1d4ed8', fontSize: 12.5, padding: '2px 0',
                         }}
                       >
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1195,7 +1269,7 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
               )}
             </div>
 
-            <div className={cv.listHead}>
+            <div className={cv.listHead} data-field="route_points" tabIndex={-1}>
               <span className={cv.listTitle}>
                 Puntos de la ruta<span className={cv.req}>*</span>
               </span>
@@ -1368,11 +1442,11 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
               {polyline.length > 1 && (
                 <>
                   {/* Sombra de la línea */}
-                  <Polyline positions={polyline} pathOptions={{ color: '#1e40af', weight: 10, opacity: 0.18 }} />
+                  <Polyline positions={polyline} pathOptions={{ color: '#1d4ed8', weight: 10, opacity: 0.18 }} />
                   {/* Línea principal */}
-                  <Polyline positions={polyline} pathOptions={{ color: '#3b82f6', weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }} />
+                  <Polyline positions={polyline} pathOptions={{ color: '#1d4ed8', weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }} />
                   {/* Brillo central */}
-                  <Polyline positions={polyline} pathOptions={{ color: '#93c5fd', weight: 1.5, opacity: 0.7 }} />
+                  <Polyline positions={polyline} pathOptions={{ color: '#1d4ed8', weight: 1.5, opacity: 0.7 }} />
                 </>
               )}
 
@@ -1421,7 +1495,7 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                     click: () => goTo(wp),
                     contextmenu: (e) => {
                       e.originalEvent.preventDefault()
-                      const mapEl = (e.target as L.Marker)._map?.getContainer()
+                      const mapEl = (e.originalEvent.target as HTMLElement | null)?.closest<HTMLElement>('.leaflet-container')
                       if (!mapEl) return
                       const rect = mapEl.getBoundingClientRect()
                       setCtxMenu({
@@ -1500,7 +1574,7 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                 aria-label={showExisting ? 'Ocultar puntos guardados' : 'Mostrar puntos guardados'}
                 aria-pressed={showExisting}
                 title={showExisting ? 'Ocultar puntos guardados' : 'Mostrar puntos guardados'}
-                style={showExisting ? { color: '#60a5fa', borderColor: '#3b82f6' } : undefined}
+                style={showExisting ? { color: '#1d4ed8', borderColor: '#2563eb' } : undefined}
                 onClick={() => setShowExisting(v => !v)}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1575,9 +1649,17 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                     <span className={cv.badge}>{idx + 1}</span>
                     <span className={r.isNew ? cv.pillNew : cv.pillExisting}>{r.isNew ? 'Punto nuevo' : 'Punto existente'}</span>
                   </div>
-                  <div className={cv.field}>
-                    <label className={cv.label} htmlFor={`fin-name-${r.id}`}>Nombre</label>
-                    <input id={`fin-name-${r.id}`} className={`${cv.input} ${cv.inputReadonly}`} value={r.name} readOnly />
+                  <div className={cv.field} data-field={`fin_name_${r.id}`}>
+                    <label className={cv.label} htmlFor={`fin-name-${r.id}`}>Nombre{r.isNew && <span className={cv.req}>*</span>}</label>
+                    <input
+                      id={`fin-name-${r.id}`}
+                      className={`${cv.input} ${r.isNew ? '' : cv.inputReadonly} ${invalid(finalizeErrors, `fin_name_${r.id}`)}`}
+                      value={r.name}
+                      readOnly={!r.isNew}
+                      maxLength={255}
+                      onChange={e => updateFinalizeRow(r.id, 'name', e.target.value)}
+                    />
+                    <FieldError message={finalizeErrors[`fin_name_${r.id}`]} />
                   </div>
                   {r.isNew && (
                     <div className={cv.pointGrid}>
@@ -1587,9 +1669,10 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
                           {POINT_CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                         </select>
                       </div>
-                      <div className={cv.field}>
-                        <label className={cv.label} htmlFor={`fin-rad-${r.id}`}>Radio de llegada (m)</label>
-                        <input id={`fin-rad-${r.id}`} className={cv.input} type="number" min="1" value={r.radius} onChange={e => updateFinalizeRow(r.id, 'radius', e.target.value)} />
+                      <div className={cv.field} data-field={`fin_rad_${r.id}`}>
+                        <label className={cv.label} htmlFor={`fin-rad-${r.id}`}>Radio de llegada (m)<span className={cv.req}>*</span></label>
+                        <input id={`fin-rad-${r.id}`} className={`${cv.input} ${invalid(finalizeErrors, `fin_rad_${r.id}`)}`} type="number" min="10" max="20000" step="1" value={r.radius} onChange={e => updateFinalizeRow(r.id, 'radius', e.target.value)} />
+                        <FieldError message={finalizeErrors[`fin_rad_${r.id}`]} />
                       </div>
                     </div>
                   )}
@@ -1614,52 +1697,71 @@ function RouteConfigContent({ onSaved, onCancel }: { onSaved: () => void; onCanc
 }
 
 // ── Componente principal ───────────────────────────────────────────────────────
+const COLLAPSE_KEY = 'routeos.sidebar.collapsed'
+const VIEW_KEY = 'routeos.view'
+const VIEWS: View[] = ['route-config', 'my-routes', 'trip-assignment', 'live-tracking', 'users', 'drivers', 'points', 'protocols']
+
+function readStored(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+function writeStored(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { return }
+}
+
 export default function IndexPage() {
   const { logout, user } = useAuth()
   const navigate = useNavigate()
-  const [activeView, setActiveView] = useState<View>('my-routes')
-  const [routesReloadToken, setRoutesReloadToken] = useState(0)
   const isAdmin = user?.role === 'admin'
+  const [activeView, setActiveView] = useState<View>(() => {
+    const stored = readStored(VIEW_KEY) as View | null
+    if (stored && VIEWS.includes(stored) && (stored !== 'route-config' || isAdmin)) return stored
+    return 'live-tracking'
+  })
+  const [routesReloadToken, setRoutesReloadToken] = useState(0)
+  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSE_KEY) === '1')
+  const [mobileOpen, setMobileOpen] = useState(false)
 
   const displayName = user?.username ?? 'Usuario'
   const displayRole = user?.role ?? ''
-  const initials = displayName.slice(0, 2).toUpperCase()
 
   const handleLogout = () => { logout(); navigate('/login') }
-  const navTo = (view: View) => setActiveView(view)
+  const navTo = (view: View) => {
+    const target = view === 'home' ? 'live-tracking' : view
+    setActiveView(target)
+    writeStored(VIEW_KEY, target)
+    setMobileOpen(false)
+  }
+  const toggleCollapse = () => {
+    setCollapsed(c => {
+      writeStored(COLLAPSE_KEY, c ? '0' : '1')
+      return !c
+    })
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 220)
+  }
 
   return (
     <div className={styles.layout}>
       <Sidebar
         activeView={activeView}
         isAdmin={isAdmin}
+        collapsed={collapsed}
+        mobileOpen={mobileOpen}
+        userName={displayName}
+        userRole={displayRole}
         onNavigate={navTo}
         onLogout={handleLogout}
+        onToggleCollapse={toggleCollapse}
+        onCloseMobile={() => setMobileOpen(false)}
       />
 
-      {/* ── Main ── */}
       <div className={styles.mainWrapper}>
-        {/* Topbar */}
-        <header className={styles.topbar}>
-          <h1 className={styles.pageTitle}>{VIEW_TITLES[activeView]}</h1>
-          <div className={styles.topbarRight}>
-            <div className={styles.searchBar}>
-              <IconSearch />
-              <input type="text" placeholder="Buscar viajes, conductores..." className={styles.searchInput} />
-            </div>
-            <button className={styles.bellBtn} aria-label="Notificaciones"><IconBell /></button>
-            <span className={styles.divider} />
-            <div className={styles.userChip}>
-              <div className={styles.avatar}>{initials}</div>
-              <div className={styles.userInfo}>
-                <span className={styles.userName}>{displayName}</span>
-                <span className={styles.userRole}>{displayRole}</span>
-              </div>
-            </div>
-          </div>
-        </header>
+        <Topbar
+          title={VIEW_TITLES[activeView]}
+          group={VIEW_GROUPS[activeView] ?? ''}
+          onOpenMenu={() => setMobileOpen(true)}
+          onGoMonitoring={() => navTo('live-tracking')}
+        />
 
-        {/* Content */}
         <main className={styles.content}>
           {activeView === 'home'          && <HomeContent />}
           {activeView === 'route-config' && isAdmin && (

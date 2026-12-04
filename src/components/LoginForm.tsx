@@ -1,139 +1,116 @@
 import { useState } from 'react'
+import type { FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import type { LoginFormData } from '../types/auth'
 import EmailIcon from './EmailIcon'
 import LockIcon from './LockIcon'
 import EyeIcon from './EyeIcon'
+import FieldError from './FieldError'
+import { collect, focusFirstError, invalid, rules, withoutError } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 import styles from './LoginForm.module.css'
-
+import { API } from '../config'
 
 export default function LoginForm() {
-  const [formData, setFormData] = useState<LoginFormData>({
-    username: '',
-    password: '',
-    rememberMe: false,
-  })
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<FieldErrors>({})
 
   const { login } = useAuth()
   const navigate = useNavigate()
 
-  const handleChange = (field: keyof LoginFormData) => (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const value = field === 'rememberMe' ? e.target.checked : e.target.value
-    setFormData(prev => ({ ...prev, [field]: value }))
-    setError(null)
-  }
-
-  const handleSubmit = async () => {
-    if (!formData.username || !formData.password) {
-      setError('Por favor ingresa tu usuario y contraseña')
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    const found = collect({
+      username: [rules.required(username, 'El usuario')],
+      password: [rules.required(password, 'La contraseña')],
+    })
+    setErrors(found)
+    if (Object.keys(found).length) {
+      focusFirstError(found)
       return
     }
 
     setLoading(true)
     setError(null)
-
     try {
-      const res = await fetch(`http://localhost:8084/auth/user`, {
+      const res = await fetch(`${API}/auth/user`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: formData.username,
-          password: formData.password,
-        }),
+        body: JSON.stringify({ username: username.trim(), password }),
       })
-
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        setError(data.message || 'Credenciales incorrectas')
+        setError(res.status >= 500 ? 'El servidor tuvo un problema. Intenta de nuevo.' : 'Usuario o contraseña incorrectos.')
         return
       }
-
       const data = await res.json()
-      const payload = JSON.parse(atob(data.token.split(".")[1]))
+      const payload = JSON.parse(atob(data.token.split('.')[1]))
       login(data.token, { username: payload.sub, role: payload.role })
       navigate('/index')
-
     } catch {
-      setError('No se pudo conectar al servidor. Intenta de nuevo.')
+      setError('No se pudo conectar al servidor. Revisa que la API esté encendida.')
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className={styles.fields}>
-      {/* Email */}
-      <div className={styles.inputGroup}>
-        <span className={styles.inputIcon}><EmailIcon /></span>
-        <input
-          className={styles.inputField}
-          type="text"
-          placeholder="Usuario"
-          value={formData.username}
-          onChange={handleChange('username')}
-          autoComplete="usuario"
-        />
+    <form className={styles.fields} onSubmit={handleSubmit} noValidate>
+      <div data-field="username">
+        <label className={styles.label} htmlFor="login-user">Usuario</label>
+        <div className={`${styles.inputGroup} ${invalid(errors, 'username')}`}>
+          <span className={styles.inputIcon}><EmailIcon /></span>
+          <input
+            id="login-user"
+            className={styles.inputField}
+            type="text"
+            placeholder="Tu usuario"
+            value={username}
+            onChange={e => { setUsername(e.target.value); setErrors(x => withoutError(x, 'username')); setError(null) }}
+            autoComplete="username"
+            autoFocus
+          />
+        </div>
+        <FieldError message={errors.username} />
       </div>
 
-      {/* Password */}
-      <div className={styles.inputGroup}>
-        <span className={styles.inputIcon}><LockIcon /></span>
-        <input
-          className={styles.inputField}
-          type={showPassword ? 'text' : 'password'}
-          placeholder="Contraseña"
-          value={formData.password}
-          onChange={handleChange('password')}
-          autoComplete="current-password"
-        />
-        <button
-          className={styles.eyeBtn}
-          onClick={() => setShowPassword(v => !v)}
-          type="button"
-          aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-        >
-          <EyeIcon visible={showPassword} />
-        </button>
-      </div>
-
-      {/* Error */}
-      {error && <p className={styles.errorMsg}>{error}</p>}
-
-      {/* Remember me + Forgot */}
-      <div className={styles.formRow}>
-        <label className={styles.checkboxLabel}>
-          <div
-            className={`${styles.customCheckbox} ${formData.rememberMe ? styles.checked : ''}`}
-            onClick={() => setFormData(prev => ({ ...prev, rememberMe: !prev.rememberMe }))}
-            role="checkbox"
-            aria-checked={formData.rememberMe}
+      <div data-field="password">
+        <label className={styles.label} htmlFor="login-pass">Contraseña</label>
+        <div className={`${styles.inputGroup} ${invalid(errors, 'password')}`}>
+          <span className={styles.inputIcon}><LockIcon /></span>
+          <input
+            id="login-pass"
+            className={styles.inputField}
+            type={showPassword ? 'text' : 'password'}
+            placeholder="Tu contraseña"
+            value={password}
+            onChange={e => { setPassword(e.target.value); setErrors(x => withoutError(x, 'password')); setError(null) }}
+            autoComplete="current-password"
+          />
+          <button
+            className={styles.eyeBtn}
+            onClick={() => setShowPassword(v => !v)}
+            type="button"
+            aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
           >
-            {formData.rememberMe && (
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
-                <path d="M2 6l3 3 5-5" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-            )}
-          </div>
-          <span>Recordarme</span>
-        </label>
+            <EyeIcon visible={showPassword} />
+          </button>
+        </div>
+        <FieldError message={errors.password} />
+      </div>
+
+      <div className={styles.formRow}>
         <Link to="/forgot-password" className={styles.forgotLink}>¿Olvidaste tu contraseña?</Link>
       </div>
 
-      {/* Submit */}
-      <button
-        className={styles.submitBtn}
-        onClick={handleSubmit}
-        type="button"
-        disabled={loading}
-      >
-        {loading ? 'Ingresando...' : 'Ingresar'}
+      {error && <p className={styles.errorMsg} role="alert">{error}</p>}
+
+      <button className={styles.submitBtn} type="submit" disabled={loading}>
+        {loading ? 'Ingresando…' : 'Ingresar'}
       </button>
-    </div>
+    </form>
   )
 }

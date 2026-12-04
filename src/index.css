@@ -1,6 +1,140 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --surface: #f9fafb;
+  --gray-bg: #f3f4f6;
+  --line: #e6e8ec;
+  --line2: #f0f1f4;
+  --line-strong: #d1d5db;
+  --tx: #111827;
+  --tx2: #374151;
+  --mut: #6b7280;
+  --mut2: #9ca3af;
+  --nav: #1f2937;
+  --pri: #111827;
+  --pri-hover: #1f2937;
+  --accent: #2563eb;
+  --accent-bg: #eff6ff;
+  --green: #16a34a;
+  --green-tx: #15803d;
+  --green-bg: #ecfdf3;
+  --green-line: #bbf7d0;
+  --red: #dc2626;
+  --red-tx: #b91c1c;
+  --red-bg: #fef2f2;
+  --red-line: #fecaca;
+  --amber: #b45309;
+  --amber-bg: #fffbeb;
+  --amber-line: #fde68a;
+  --orange: #ea580c;
+  --orange-bg: #fff7ed;
+  --blue: #2563eb;
+  --blue-tx: #1d4ed8;
+  --blue-bg: #eff6ff;
+  --blue-line: #bfdbfe;
+  --r: 10px;
+  --r-sm: 8px;
+  --sh: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --sh2: 0 12px 32px rgba(16, 24, 40, 0.14);
+  --focus: 0 0 0 3px rgba(17, 24, 39, 0.06);
+  --side-w: 246px;
+  --side-w-min: 72px;
+  --top-h: 63px;
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'Roboto Mono', Menlo, monospace;
+}
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
 html, body, #root { height: 100%; width: 100%; }
+
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font);
+  font-size: 14px;
+  color: var(--tx);
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+
+button { cursor: pointer; }
+
+button:disabled { cursor: not-allowed; }
+
+svg { flex: none; }
+
+input[type='checkbox'], input[type='radio'] { accent-color: var(--nav); }
+
+::selection { background: #dbeafe; }
+
+* { scrollbar-width: thin; scrollbar-color: #d1d5db transparent; }
+
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+
+*::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+
+*::-webkit-scrollbar-thumb:hover { background: #9ca3af; border: 3px solid transparent; background-clip: padding-box; }
+
+.leaflet-container { font-family: var(--font); }
+
+.field-error-text {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--red-tx);
+}
+
+.field-invalid,
+.field-invalid:focus,
+.field-invalid:hover {
+  border-color: #f87171 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.08) !important;
+}
+
+.form-error-summary {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--red-line);
+  background: var(--red-bg);
+  color: #991b1b;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.form-error-summary ul { margin: 4px 0 0 16px; }
+
+.form-error-summary button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"] { color-scheme: light; cursor: pointer; }
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.65;
+  padding: 4px;
+  border-radius: 6px;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator:hover,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
+input[type="time"]::-webkit-calendar-picker-indicator:hover { opacity: 1; background-color: var(--gray-bg); }

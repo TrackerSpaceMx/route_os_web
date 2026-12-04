@@ -6,6 +6,11 @@ import { useAuth } from '../context/AuthContext'
 import m  from './UsersModal.module.css'        // modales (mismo diseño que Usuarios y Conductores)
 import ui from './UsersView.module.css'         // layout, filtros, tabla, paginación
 import pc from './PointsContent.module.css'     // estilos específicos de puntos
+import { API } from '../config'
+import Toast from './Toast'
+import FieldError from './FieldError'
+import { apiMessage, collect, focusFirstError, invalid, rules, withoutError } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 
 // ── Fix leaflet marker icons (Vite issue) ─────────────────────────────────────
 delete (L.Icon.Default.prototype as any)._getIconUrl
@@ -47,7 +52,6 @@ const EMPTY_FORM: PointForm = {
   radius_meter: '100',
 }
 
-const API = 'http://localhost:8084'
 const PAGE_SIZE = 8
 const CDMX: [number, number] = [19.4326, -99.1332]
 
@@ -92,6 +96,9 @@ const IconPin = () => (
   <svg {...svgProps} width={12} height={12} fill="currentColor" strokeWidth={0}>
     <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
   </svg>
+)
+const IconEdit = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
 )
 const IconTrash = () => (
   <svg {...svgProps}>
@@ -156,10 +163,11 @@ export default function PointsContent() {
   const [search,      setSearch]      = useState('')
   const [page,        setPage]        = useState(1)
 
-  const [modal,       setModal]       = useState<'none' | 'create' | 'delete'>('none')
+  const [modal,       setModal]       = useState<'none' | 'create' | 'edit' | 'delete'>('none')
   const [selected,    setSelected]    = useState<Point | null>(null)
   const [form,        setForm]        = useState<PointForm>(EMPTY_FORM)
   const [formError,   setFormError]   = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting,  setSubmitting]  = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [toast,       setToast]       = useState<string | null>(null)
@@ -220,6 +228,7 @@ export default function PointsContent() {
   const handleMapClick = (lat: number, lng: number) => {
     setMarkerPos([lat, lng])
     setForm(f => ({ ...f, latidude: lat.toFixed(7), longitude: lng.toFixed(7) }))
+    setFieldErrors(x => withoutError(withoutError(x, 'latidude'), 'longitude'))
   }
 
   const handleGeoSearch = async () => {
@@ -228,7 +237,7 @@ export default function PointsContent() {
     try {
       // Intento 1 — Photon
       const res1 = await fetch(
-        `https://photon.komoot.io/api/?q=${encodeURIComponent(geoSearch)}&limit=1&lang=es`
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(geoSearch)}&limit=1`
       )
       const data1 = await res1.json()
       if (data1.features?.length) {
@@ -258,9 +267,15 @@ export default function PointsContent() {
 
   // ── Modals ───────────────────────────────────────────────────────────────────
   const openCreate = () => {
-    setForm(EMPTY_FORM); setFormError(null); setSelected(null)
+    setForm(EMPTY_FORM); setFormError(null); setFieldErrors({}); setSelected(null)
     setMarkerPos(null); setFlyTo(null); setGeoSearch(''); setGeoError(null)
     setModal('create')
+  }
+  const openEdit = (point: Point) => {
+    setForm({ point_name: point.point_name, category: point.category, latidude: point.lat.toFixed(7), longitude: point.lng.toFixed(7), radius_meter: String(point.radius || '') })
+    setFormError(null); setFieldErrors({}); setSelected(point)
+    setMarkerPos([point.lat, point.lng]); setFlyTo([point.lat, point.lng]); setGeoSearch(''); setGeoError(null)
+    setModal('edit')
   }
   const openDelete = (point: Point) => { setSelected(point); setDeleteError(null); setModal('delete') }
   const closeModal = () => { setModal('none'); setSelected(null) }
@@ -295,27 +310,46 @@ export default function PointsContent() {
   }
 
   // ── Validación ───────────────────────────────────────────────────────────────
-  function validateForm(): string | null {
-    if (!form.point_name.trim())   return 'El nombre es requerido'
-    if (!form.latidude.trim())     return 'Selecciona un punto en el mapa o ingresa la latitud'
-    if (!form.longitude.trim())    return 'Selecciona un punto en el mapa o ingresa la longitud'
-    const lat = Number(form.latidude), lng = Number(form.longitude)
-    if (isNaN(lat) || lat < -90  || lat > 90)   return 'La latitud debe ser un número entre -90 y 90'
-    if (isNaN(lng) || lng < -180 || lng > 180)  return 'La longitud debe ser un número entre -180 y 180'
-    if (!form.radius_meter.trim()) return 'El radio es requerido'
-    if (!(Number(form.radius_meter) > 0)) return 'El radio debe ser mayor a 0'
-    return null
+  function validateForm(): FieldErrors {
+    const name = form.point_name.trim().toLowerCase()
+    const duplicated = name && points.some(p => p.point_id !== (modal === 'edit' ? selected?.point_id : undefined) && p.point_name.trim().toLowerCase() === name)
+    const radius = form.radius_meter.trim()
+    return collect({
+      point_name: [rules.required(form.point_name, 'El nombre'), rules.maxLen(form.point_name, 255, 'El nombre'), duplicated ? 'Ya existe un punto con ese nombre' : ''],
+      category: [rules.required(form.category, 'La categoría')],
+      latidude: [form.latidude.trim() ? '' : 'Haz clic en el mapa o escribe la latitud', rules.latitude(form.latidude)],
+      longitude: [form.longitude.trim() ? '' : 'Haz clic en el mapa o escribe la longitud', rules.longitude(form.longitude)],
+      radius_meter: [rules.required(radius, 'El radio'), rules.integer(radius, 'El radio'), rules.number(radius, 'El radio', 10, 20000)],
+    })
+  }
+
+  const setField = (field: keyof typeof form, value: string) => {
+    setForm(f => ({ ...f, [field]: value }))
+    setFieldErrors(x => withoutError(x, field))
+    if (field === 'latidude' || field === 'longitude') {
+      const lat = Number(field === 'latidude' ? value : form.latidude)
+      const lng = Number(field === 'longitude' ? value : form.longitude)
+      if (form.latidude !== '' && form.longitude !== '' && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        setMarkerPos([lat, lng])
+      }
+    }
   }
 
   // ── Submit ───────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
-    const validationError = validateForm()
-    if (validationError) { setFormError(validationError); return }
+    const found = validateForm()
+    setFieldErrors(found)
+    if (Object.keys(found).length) {
+      setFormError(Object.keys(found).length > 1 ? `Revisa los ${Object.keys(found).length} campos marcados en rojo` : null)
+      focusFirstError(found)
+      return
+    }
 
     setSubmitting(true); setFormError(null)
     try {
-      const res = await fetch(`${API}/points`, {
-        method: 'POST',
+      const editing = modal === 'edit' && selected
+      const res = await fetch(editing ? `${API}/points/${selected.point_id}` : `${API}/points`, {
+        method: editing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           point_name:   form.point_name.trim(),
@@ -325,8 +359,11 @@ export default function PointsContent() {
           radius_meter: Number(form.radius_meter),
         }),
       })
-      if (!res.ok) throw new Error('No se pudo crear el punto de interés')
-      await fetchPoints(); closeModal(); showToast('Punto de interés creado correctamente')
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        throw new Error(res.status === 409 ? 'Ya existe un punto con ese nombre' : apiMessage(body, editing ? 'No se pudo guardar el punto de interés' : 'No se pudo crear el punto de interés'))
+      }
+      await fetchPoints(); closeModal(); showToast(editing ? 'Punto de interés actualizado correctamente' : 'Punto de interés creado correctamente')
     } catch (e: unknown) {
       setFormError(e instanceof Error ? e.message : 'Error al guardar')
     } finally { setSubmitting(false) }
@@ -422,6 +459,14 @@ export default function PointsContent() {
                       <td>
                         <div className={ui.actions}>
                           <button
+                            className={ui.action}
+                            title="Editar punto"
+                            aria-label={`Editar ${point.point_name}`}
+                            onClick={() => openEdit(point)}
+                          >
+                            <IconEdit />
+                          </button>
+                          <button
                             className={`${ui.action} ${ui.actionDanger}`}
                             title="Eliminar punto"
                             aria-label={`Eliminar ${point.point_name}`}
@@ -453,7 +498,7 @@ export default function PointsContent() {
       </div>
 
       {/* ── Create Modal ── */}
-      {modal === 'create' && (
+      {(modal === 'create' || modal === 'edit') && (
         <div className={m.overlay}>
           <form
             className={`${m.dialog} ${pc.formDialog}`}
@@ -465,8 +510,8 @@ export default function PointsContent() {
           >
             <div className={m.header}>
               <div>
-                <h2 id="point-modal-title" className={m.title}>Nuevo punto de interés</h2>
-                <p className={m.subtitle}>Los campos marcados con * son obligatorios.</p>
+                <h2 id="point-modal-title" className={m.title}>{modal === 'edit' ? 'Editar punto de interés' : 'Nuevo punto de interés'}</h2>
+                <p className={m.subtitle}>{modal === 'edit' ? 'Los cambios de ubicación y radio aplican a todas las rutas que usan este punto.' : 'Los campos marcados con * son obligatorios.'}</p>
               </div>
               <button type="button" className={m.close} aria-label="Cerrar" onClick={closeModal}>
                 <IconClose />
@@ -475,18 +520,20 @@ export default function PointsContent() {
 
             <div className={m.body}>
               <div className={m.grid}>
-                <div className={m.field}>
+                <div className={m.field} data-field="point_name">
                   <label className={m.label} htmlFor="pm-name">Nombre<span className={m.req}>*</span></label>
-                  <input id="pm-name" className={m.input} type="text" autoFocus
+                  <input id="pm-name" className={`${m.input} ${invalid(fieldErrors, 'point_name')}`} type="text" autoFocus
                     placeholder="Ej. Aeropuerto Internacional"
                     value={form.point_name}
-                    onChange={e => setForm(f => ({ ...f, point_name: e.target.value }))} />
+                    onChange={e => setField('point_name', e.target.value)} />
+                  <FieldError message={fieldErrors.point_name} />
                 </div>
 
-                <div className={m.field}>
+                <div className={m.field} data-field="category">
                   <label className={m.label} htmlFor="pm-cat">Categoría<span className={m.req}>*</span></label>
-                  <select id="pm-cat" className={m.select} value={form.category}
-                    onChange={e => setForm(f => ({ ...f, category: e.target.value as Category }))}>
+                  <select id="pm-cat" className={`${m.select} ${invalid(fieldErrors, 'category')}`} value={form.category}
+                    onChange={e => { setForm(f => ({ ...f, category: e.target.value as Category })); setFieldErrors(x => withoutError(x, 'category')) }}>
+                    {form.category && !CATEGORIES.some(c => c.value === form.category) && <option value={form.category}>{translateCategory(form.category)}</option>}
                     {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                 </div>
@@ -511,8 +558,8 @@ export default function PointsContent() {
 
               <div className={m.field}>
                 <span className={m.label}>Ubicación<span className={m.req}>*</span></span>
-                <p className={m.hint}>Haz clic en el mapa para colocar el pin.</p>
-                <div className={pc.mapWrap}>
+                <p className={m.hint}>Haz clic en el mapa para colocar el pin, o escribe las coordenadas abajo.</p>
+                <div className={`${pc.mapWrap} ${fieldErrors.latidude || fieldErrors.longitude ? 'field-invalid' : ''}`}>
                   <MapContainer center={CDMX} zoom={11} style={{ height: '100%', width: '100%' }}>
                     <TileLayer
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -527,26 +574,30 @@ export default function PointsContent() {
               </div>
 
               <div className={m.grid}>
-                <div className={m.field}>
+                <div className={m.field} data-field="latidude">
                   <label className={m.label} htmlFor="pm-lat">Latitud<span className={m.req}>*</span></label>
-                  <input id="pm-lat" className={m.input} type="text" inputMode="decimal" placeholder="19.4360762"
+                  <input id="pm-lat" className={`${m.input} ${invalid(fieldErrors, 'latidude')}`} type="text" inputMode="decimal" placeholder="19.4360762"
                     value={form.latidude}
-                    onChange={e => setForm(f => ({ ...f, latidude: e.target.value }))} />
+                    onChange={e => setField('latidude', e.target.value)} />
+                  <FieldError message={fieldErrors.latidude} />
                 </div>
-                <div className={m.field}>
+                <div className={m.field} data-field="longitude">
                   <label className={m.label} htmlFor="pm-lng">Longitud<span className={m.req}>*</span></label>
-                  <input id="pm-lng" className={m.input} type="text" inputMode="decimal" placeholder="-99.0719089"
+                  <input id="pm-lng" className={`${m.input} ${invalid(fieldErrors, 'longitude')}`} type="text" inputMode="decimal" placeholder="-99.0719089"
                     value={form.longitude}
-                    onChange={e => setForm(f => ({ ...f, longitude: e.target.value }))} />
+                    onChange={e => setField('longitude', e.target.value)} />
+                  <FieldError message={fieldErrors.longitude} />
                 </div>
               </div>
 
-              <div className={m.field}>
+              <div className={m.field} data-field="radius_meter">
                 <label className={m.label} htmlFor="pm-radius">Radio (metros)<span className={m.req}>*</span></label>
-                <input id="pm-radius" className={m.input} type="number" min={1} placeholder="100"
+                <input id="pm-radius" className={`${m.input} ${invalid(fieldErrors, 'radius_meter')}`} type="number" min={10} max={20000} step={1} placeholder="100"
                   value={form.radius_meter}
-                  onChange={e => setForm(f => ({ ...f, radius_meter: e.target.value }))} />
-                <p className={m.hint}>Distancia a la redonda que se considera dentro del punto.</p>
+                  onChange={e => setField('radius_meter', e.target.value)} />
+                {fieldErrors.radius_meter
+                  ? <FieldError message={fieldErrors.radius_meter} />
+                  : <p className={m.hint}>Distancia a la redonda que se considera dentro del punto (10 a 20,000 m).</p>}
               </div>
             </div>
 
@@ -555,7 +606,7 @@ export default function PointsContent() {
               <button type="button" className={`${m.btn} ${m.btnGhost}`} onClick={closeModal}>Cancelar</button>
               <button type="submit" className={`${m.btn} ${m.btnPrimary}`} disabled={submitting}>
                 <IconSave />
-                {submitting ? 'Guardando...' : 'Guardar punto'}
+                {submitting ? 'Guardando...' : modal === 'edit' ? 'Guardar cambios' : 'Guardar punto'}
               </button>
             </div>
           </form>
@@ -589,18 +640,7 @@ export default function PointsContent() {
       )}
 
       {/* ── Toast ── */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: '24px', right: '24px',
-          background: '#22c55e', color: '#fff',
-          padding: '12px 20px', borderRadius: '8px',
-          fontWeight: 500, fontSize: '14px',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          zIndex: 9999,
-        }}>
-          ✓ {toast}
-        </div>
-      )}
+      <Toast message={toast} />
     </>
   )
 }

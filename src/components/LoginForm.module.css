@@ -2,153 +2,79 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+
+.label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx2);
+  margin-bottom: 6px;
 }
 
 .inputGroup {
   position: relative;
   display: flex;
   align-items: center;
-  background: #1a2030;
-  border: 1px solid #252d3d;
-  border-radius: 10px;
-  padding: 0 16px;
-  height: 52px;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 12px;
+  height: 44px;
+  color: var(--mut2);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
+.inputGroup:focus-within { border-color: var(--mut2); box-shadow: var(--focus); }
 
-.inputGroup:focus-within {
-  border-color: #38BDF8;
-  box-shadow: 0 0 0 2px rgba(56,189,248,0.12);
-}
-
-.inputIcon {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  margin-right: 12px;
-}
+.inputIcon { display: flex; align-items: center; flex-shrink: 0; margin-right: 10px; color: var(--mut2); }
 
 .inputField {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
   outline: none;
-  color: #e2e8f0;
-  font-size: 14.5px;
-  font-family: inherit;
+  color: var(--tx);
+  font-size: 14px;
 }
-
-.inputField::placeholder { color: #4b5a72; }
+.inputField::placeholder { color: var(--mut2); }
 
 .eyeBtn {
   background: none;
   border: none;
-  cursor: pointer;
   display: flex;
   align-items: center;
-  padding: 2px;
-  opacity: 0.7;
-  transition: opacity 0.2s;
+  padding: 4px;
+  color: var(--mut);
+  border-radius: 6px;
 }
-.eyeBtn:hover { opacity: 1; }
+.eyeBtn:hover { background: var(--gray-bg); color: var(--tx); }
 
-.formRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 0;
-}
+.formRow { display: flex; justify-content: flex-end; margin-top: -4px; }
 
-.checkboxLabel {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  cursor: pointer;
-  color: #94a3b8;
-  font-size: 13.5px;
-  user-select: none;
-}
-
-.customCheckbox {
-  width: 16px;
-  height: 16px;
-  border: 1.5px solid #374151;
-  border-radius: 3px;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
-  flex-shrink: 0;
-}
-
-.customCheckbox.checked {
-  background: #38BDF8;
-  border-color: #38BDF8;
-}
-
-.forgotLink {
-  color: #38BDF8;
-  font-size: 13.5px;
-  text-decoration: none;
-  font-weight: 500;
-}
-.forgotLink:hover { opacity: 0.8; }
+.forgotLink { color: var(--tx2); font-size: 13px; font-weight: 500; text-decoration: none; }
+.forgotLink:hover { color: var(--tx); text-decoration: underline; text-underline-offset: 2px; }
 
 .submitBtn {
   width: 100%;
-  height: 52px;
-  background: linear-gradient(90deg, #0ea5e9, #38BDF8 60%, #22d3ee);
+  height: 44px;
+  background: var(--pri);
   border: none;
-  border-radius: 10px;
+  border-radius: 8px;
   color: #fff;
-  font-size: 15px;
-  font-weight: 700;
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  transition: opacity 0.2s, transform 0.1s;
-  margin-top: 4px;
+  font-size: 14.5px;
+  font-weight: 600;
+  transition: background 0.15s;
 }
-.submitBtn:hover  { opacity: 0.92; }
-.submitBtn:active { transform: scale(0.99); }
-
-.cursor {
-  font-weight: 300;
-  animation: blink 1s step-end infinite;
-}
-
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0; }
-}
+.submitBtn:hover:not(:disabled) { background: var(--pri-hover); }
+.submitBtn:disabled { opacity: 0.6; }
 
 .errorMsg {
-  color: #f87171;
+  color: #991b1b;
   font-size: 13px;
-  text-align: center;
-  background: rgba(248,113,113,0.08);
-  border: 1px solid rgba(248,113,113,0.2);
+  background: var(--red-bg);
+  border: 1px solid var(--red-line);
   border-radius: 8px;
-  padding: 10px 14px;
-}
-
-.submitBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-
-.inputField:-webkit-autofill,
-.inputField:-webkit-autofill:hover,
-.inputField:-webkit-autofill:focus {
-  -webkit-box-shadow: 0 0 0px 1000px #1a2030 inset;
-  -webkit-text-fill-color: #e2e8f0 !important; 
-  caret-color: #e2e8f0;
-  transition: background-color 5000s ease-in-out 0s;
+  padding: 10px 12px;
 }

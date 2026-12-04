@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { createContext, useContext, useState, useEffect, useRef } from 'react'
+import { API } from '../config'
 
-const API = 'http://localhost:8084'
 const VERIFY_INTERVAL_MS = 5 * 60 * 1000
 
 interface AuthUser {

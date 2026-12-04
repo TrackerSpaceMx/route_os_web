@@ -4,6 +4,11 @@ import { useAuth } from '../context/AuthContext'
 import m  from './UsersModal.module.css'
 import ui from './UsersView.module.css'
 import pc from './ProtocolsContent.module.css'
+import { API } from '../config'
+import Toast from './Toast'
+import FieldError from './FieldError'
+import { apiMessage, collect, focusFirstError, invalid, rules as vr, withoutError } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 type Severity    = 'critical' | 'high' | 'medium' | 'low'
@@ -48,7 +53,6 @@ interface Protocol {
   active_rules: number
 }
 
-const API       = 'http://localhost:8084'
 const PAGE_SIZE = 8
 
 // ── Rule type catalogue ────────────────────────────────────────────────────────
@@ -244,10 +248,10 @@ const svgProps = {
   'aria-hidden': true,
 }
 const IconSearch    = () => <svg {...svgProps} width={16} height={16}><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
-const IconEdit      = () => <svg {...svgProps}><path d="M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
 const IconTrash     = () => <svg {...svgProps}><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6" /></svg>
 const IconPlus      = () => <svg {...svgProps} width={18} height={18}><path d="M12 5v14M5 12h14" /></svg>
 const IconClose     = () => <svg {...svgProps} width={20} height={20}><path d="M18 6 6 18M6 6l12 12" /></svg>
+const IconEdit      = () => <svg {...svgProps}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
 const IconSave      = () => <svg {...svgProps}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8M7 3v5h8" /></svg>
 const IconShield    = () => <svg {...svgProps} width={16} height={16}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
 const IconStar      = () => <svg {...svgProps} width={14} height={14} fill="currentColor" stroke="none"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
@@ -310,27 +314,31 @@ function initials(name: string) {
 }
 
 // ── Toggle switch ──────────────────────────────────────────────────────────────
-function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+function Toggle({ checked, onChange, disabled, showText = true }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; showText?: boolean }) {
+  const text = checked ? 'Activa' : 'Inactiva'
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      className={`${pc.toggle} ${checked ? pc.toggleOn : ''} ${disabled ? pc.toggleDisabled : ''}`}
-      onClick={() => !disabled && onChange(!checked)}
-    />
+    <span className={pc.toggleWrap}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={text}
+        title={disabled ? 'Esta regla no se puede desactivar' : checked ? 'Clic para desactivar' : 'Clic para activar'}
+        disabled={disabled}
+        className={`${pc.toggle} ${checked ? pc.toggleOn : ''} ${disabled ? pc.toggleDisabled : ''}`}
+        onClick={() => !disabled && onChange(!checked)}
+      />
+      {showText && <span className={`${pc.toggleText} ${checked ? pc.toggleTextOn : ''}`}>{text}</span>}
+    </span>
   )
 }
 
 // ── Rule card ──────────────────────────────────────────────────────────────────
-function RuleCard({
-  rule, index,
-  onChange,
-}: {
+function RuleCard({ rule, index, onChange, errors = {} }: {
   rule: RuleForm
   index: number
   onChange: (idx: number, patch: Partial<RuleForm>) => void
+  errors?: FieldErrors
 }) {
   const meta      = RULE_META[rule.rule_type]
   const unitText  = unitLabel(rule.threshold_unit, rule.threshold_value)
@@ -416,12 +424,15 @@ function RuleCard({
                 <input
                   type="number"
                   min={0}
-                  className={`${m.input} ${pc.thresholdInput}`}
-                  value={rule.threshold_value}
-                  onChange={e => onChange(index, { threshold_value: Number(e.target.value) })}
+                  step={1}
+                  data-field={`rule_${index}_threshold`}
+                  className={`${m.input} ${pc.thresholdInput} ${invalid(errors, 'threshold')}`}
+                  value={Number.isNaN(rule.threshold_value) ? '' : rule.threshold_value}
+                  onChange={e => onChange(index, { threshold_value: e.target.value === '' ? NaN : Number(e.target.value) })}
                 />
                 <span className={pc.thresholdUnit}>{unitText}</span>
               </div>
+              <FieldError message={errors.threshold} />
             </div>
 
             {/* Severity */}
@@ -444,11 +455,13 @@ function RuleCard({
               <label className={m.label}>Impacto en riesgo (%)</label>
               <input
                 type="number"
-                min={0} max={100}
-                className={m.input}
-                value={rule.risk_impact}
-                onChange={e => onChange(index, { risk_impact: Math.min(100, Math.max(0, Number(e.target.value))) })}
+                min={0} max={100} step={1}
+                data-field={`rule_${index}_risk`}
+                className={`${m.input} ${invalid(errors, 'risk')}`}
+                value={Number.isNaN(rule.risk_impact) ? '' : rule.risk_impact}
+                onChange={e => onChange(index, { risk_impact: e.target.value === '' ? NaN : Number(e.target.value) })}
               />
+              <FieldError message={errors.risk} />
             </div>
           </div>
 
@@ -500,14 +513,17 @@ function RuleCard({
                   <input
                     type="number"
                     min={0}
-                    className={pc.actionDelayInput}
-                    value={action.delay_minutes}
-                    onChange={e => updateAction(ai, { delay_minutes: Number(e.target.value) })}
+                    step={1}
+                    data-field={`rule_${index}_delay_${ai}`}
+                    className={`${pc.actionDelayInput} ${invalid(errors, `delay_${ai}`)}`}
+                    value={Number.isNaN(action.delay_minutes) ? '' : action.delay_minutes}
+                    onChange={e => updateAction(ai, { delay_minutes: e.target.value === '' ? NaN : Number(e.target.value) })}
                   />
                   <span className={pc.actionChipUnit}>min</span>
                   <Toggle
                     checked={action.escalate}
                     onChange={v => updateAction(ai, { escalate: v })}
+                    showText={false}
                   />
                   <span className={pc.actionChipEscalate}>Escalar</span>
                   <button
@@ -520,6 +536,7 @@ function RuleCard({
                 </div>
               ))}
             </div>
+            {Object.keys(errors).filter(k => k.startsWith('delay_')).map(k => <FieldError key={k} message={errors[k]} />).slice(0, 1)}
           </div>
         </div>
         </fieldset>
@@ -539,13 +556,18 @@ export default function ProtocolsContent() {
   const [page, setPage]             = useState(1)
 
   const [showCreate, setShowCreate]     = useState(false)
-  const [editTarget, setEditTarget]     = useState<Protocol | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Protocol | null>(null)
 
   const [form, setForm]         = useState<ProtocolForm>(makeEmptyForm)
   const [saving, setSaving]     = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [ruleErrors, setRuleErrors] = useState<Record<number, FieldErrors>>({})
+  const [toast, setToast] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [editId, setEditId] = useState<string | null>(null)
+  const [editLoading, setEditLoading] = useState(false)
+  const [editActiveTrips, setEditActiveTrips] = useState(0)
 
   // ── Fetch list ─────────────────────────────────────────────────────────────
   const fetchProtocols = async () => {
@@ -571,7 +593,7 @@ export default function ProtocolsContent() {
     const q = search.toLowerCase()
     return protocols.filter(p =>
       p.name.toLowerCase().includes(q) ||
-      p.description.toLowerCase().includes(q) ||
+      (p.description ?? '').toLowerCase().includes(q) ||
       p.created_by.toLowerCase().includes(q)
     )
   }, [protocols, search])
@@ -582,26 +604,98 @@ export default function ProtocolsContent() {
 
   // ── Open modals ────────────────────────────────────────────────────────────
   const openCreate = () => {
+    setEditId(null)
+    setEditActiveTrips(0)
     setForm(makeEmptyForm())
     setFormError(null)
+    setFieldErrors({})
+    setRuleErrors({})
     setShowCreate(true)
   }
 
-  const openEdit = (p: Protocol) => {
-    // Al editar solo tenemos el resumen; las reglas parten de los valores por defecto
-    setForm({ name: p.name, description: p.description, is_default: p.is_default, rules: buildDefaultRules() })
+  const openEdit = async (p: Protocol) => {
+    setEditId(p.id)
+    setEditActiveTrips(0)
+    setForm({ ...makeEmptyForm(), name: p.name, description: p.description ?? '', is_default: p.is_default })
     setFormError(null)
-    setEditTarget(p)
+    setFieldErrors({})
+    setRuleErrors({})
+    setShowCreate(true)
+    setEditLoading(true)
+    try {
+      const res = await fetch(`${API}/protocol-profile/${p.id}`, { headers: { Authorization: `Bearer ${token}` } })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json?.data) throw new Error(apiMessage(json, 'No se pudo cargar el protocolo'))
+      const d = json.data as { name: string; description: string | null; is_default: boolean; active_trips: number; rules: Partial<RuleForm>[] }
+      const saved = new Map(d.rules.map(r => [r.rule_type, r]))
+      setEditActiveTrips(d.active_trips ?? 0)
+      setForm({
+        name: d.name ?? '',
+        description: d.description ?? '',
+        is_default: Boolean(d.is_default),
+        rules: ALL_RULE_TYPES.map(type => {
+          const base = makeRule(type)
+          const r = saved.get(type)
+          if (!r) return { ...base, is_enabled: !!RULE_META[type]?.alwaysActive }
+          return {
+            ...base,
+            is_enabled: Boolean(r.is_enabled),
+            severity: (r.severity ?? base.severity) as Severity,
+            risk_impact: r.risk_impact ?? base.risk_impact,
+            threshold_value: r.threshold_value ?? base.threshold_value,
+            threshold_unit: (r.threshold_unit ?? base.threshold_unit) as ThresholdUnit,
+            actions: Array.isArray(r.actions) ? r.actions.map(a => ({ action_type: a.action_type, delay_minutes: a.delay_minutes, escalate: Boolean(a.escalate) })) : base.actions,
+          }
+        }),
+      })
+    } catch (e: unknown) {
+      setFormError(e instanceof Error ? e.message : 'No se pudo cargar el protocolo')
+    } finally {
+      setEditLoading(false)
+    }
   }
 
   const closeModals = () => {
+    setEditId(null)
     setShowCreate(false)
-    setEditTarget(null)
     setDeleteTarget(null)
+    setFormError(null)
+  }
+
+  const showToast = (msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 3000)
+  }
+
+  const validate = (): { fields: FieldErrors; byRule: Record<number, FieldErrors> } => {
+    const name = form.name.trim().toLowerCase()
+    const fields = collect({
+      name: [vr.required(form.name, 'El nombre'), vr.maxLen(form.name, 80, 'El nombre'), name && protocols.some(p => p.id !== editId && p.name.trim().toLowerCase() === name) ? 'Ya existe un protocolo con ese nombre' : ''],
+      description: [vr.maxLen(form.description, 300, 'La descripción')],
+    })
+    const byRule: Record<number, FieldErrors> = {}
+    form.rules.forEach((r, i) => {
+      const enabled = RULE_META[r.rule_type]?.alwaysActive || r.is_enabled
+      if (!enabled) return
+      const label = RULE_META[r.rule_type]?.thresholdLabel ?? 'El umbral'
+      const e: FieldErrors = collect({
+        threshold: [Number.isNaN(r.threshold_value) ? `${label} es obligatorio` : '', vr.integer(r.threshold_value, label), vr.number(r.threshold_value, label, 0)],
+        risk: [Number.isNaN(r.risk_impact) ? 'El impacto es obligatorio' : '', vr.integer(r.risk_impact, 'El impacto'), vr.number(r.risk_impact, 'El impacto', 0, 100)],
+      })
+      r.actions.forEach((a, ai) => {
+        const msg = Number.isNaN(a.delay_minutes) ? 'El retraso de la acción es obligatorio' : vr.integer(a.delay_minutes, 'El retraso') || vr.number(a.delay_minutes, 'El retraso', 0, 1440)
+        if (msg) e[`delay_${ai}`] = msg
+      })
+      if (Object.keys(e).length) byRule[i] = e
+    })
+    return { fields, byRule }
   }
 
   // ── Rule helpers ───────────────────────────────────────────────────────────
   const updateRule = (idx: number, patch: Partial<RuleForm>) => {
+    if (ruleErrors[idx] && Object.keys(patch).some(k => !k.startsWith('_'))) {
+      setRuleErrors(x => { const n = { ...x }; delete n[idx]; return n })
+    }
     setForm(f => ({
       ...f,
       rules: f.rules.map((r, i) => i === idx ? { ...r, ...patch } : r),
@@ -611,13 +705,22 @@ export default function ProtocolsContent() {
 
   // ── Save ───────────────────────────────────────────────────────────────────
   const handleSave = async () => {
-    if (!form.name.trim()) { setFormError('El nombre es obligatorio'); return }
+    const { fields, byRule } = validate()
+    setFieldErrors(fields)
+    setRuleErrors(byRule)
+    const total = Object.keys(fields).length + Object.values(byRule).reduce((a, e) => a + Object.keys(e).length, 0)
+    if (total) {
+      const badIdx = Object.keys(byRule).map(Number)
+      if (badIdx.length) setForm(f => ({ ...f, rules: f.rules.map((r, i) => badIdx.includes(i) ? { ...r, _expanded: true } : r) }))
+      setFormError(total > 1 ? `Revisa los ${total} campos marcados en rojo` : null)
+      const first: FieldErrors = { ...fields }
+      badIdx.forEach(i => Object.keys(byRule[i]).forEach(k => { first[`rule_${i}_${k === 'threshold' ? 'threshold' : k === 'risk' ? 'risk' : k.replace('delay_', 'delay_')}`] = byRule[i][k] }))
+      setTimeout(() => focusFirstError(first), 60)
+      return
+    }
     setSaving(true); setFormError(null)
     try {
-      const isEdit = !!editTarget
-      const url    = isEdit
-        ? `${API}/protocol-profile/${editTarget!.id}`
-        : `${API}/protocol-profile`
+      const url = editId ? `${API}/protocol-profile/${editId}` : `${API}/protocol-profile`
 
       // Strip UI-only fields
       const payload = {
@@ -632,20 +735,18 @@ export default function ProtocolsContent() {
       }
 
       const res = await fetch(url, {
-        method: isEdit ? 'PUT' : 'POST',
+        method: editId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}))
-        // FastAPI/Pydantic devuelve 422 con `detail: [{ loc, msg }]`
-        const detail = Array.isArray(j.detail)
-          ? j.detail.map((d: { loc?: (string | number)[]; msg?: string }) => `${(d.loc ?? []).slice(1).join('.')}: ${d.msg}`).join(' · ')
-          : j.detail
-        throw new Error(j.message ?? detail ?? `Error ${res.status}`)
+        const j = await res.json().catch(() => null)
+        throw new Error(res.status === 409 ? 'Ya existe un protocolo con ese nombre' : apiMessage(j, 'No se pudo guardar el protocolo'))
       }
+      const wasEdit = Boolean(editId)
       await fetchProtocols()
       closeModals()
+      showToast(wasEdit ? 'Protocolo actualizado correctamente' : 'Protocolo creado correctamente')
     } catch (e: unknown) {
       setFormError(e instanceof Error ? e.message : 'Error al guardar')
     } finally { setSaving(false) }
@@ -660,9 +761,15 @@ export default function ProtocolsContent() {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       })
-      if (!res.ok) throw new Error(`Error ${res.status}`)
+      if (!res.ok) {
+        if (res.status === 404) throw new Error('No se pudo eliminar. Lo más probable es que este protocolo esté asignado a uno o más viajes; elimina o reasigna esos viajes primero.')
+        const j = await res.json().catch(() => null)
+        throw new Error(apiMessage(j, 'No se pudo eliminar el protocolo'))
+      }
+      const name = deleteTarget.name
       await fetchProtocols()
       closeModals()
+      showToast(`Protocolo "${name}" eliminado`)
     } catch (e: unknown) {
       setFormError(e instanceof Error ? e.message : 'Error al eliminar')
     } finally { setDeleting(false) }
@@ -740,6 +847,7 @@ export default function ProtocolsContent() {
                     <td className={ui.date}>{formatDate(p.created_at)}</td>
                     <td>
                       <div className={ui.actions}>
+                        <button className={ui.action} title="Editar protocolo" aria-label={`Editar ${p.name}`} onClick={() => openEdit(p)}><IconEdit /></button>
                         <button className={`${ui.action} ${ui.actionDanger}`} title="Eliminar" onClick={() => setDeleteTarget(p)}><IconTrash /></button>
                       </div>
                     </td>
@@ -761,39 +869,42 @@ export default function ProtocolsContent() {
       </div>
 
       {/* ── Modal Crear / Editar ── */}
-      {(showCreate || !!editTarget) && (
+      {showCreate && (
         <div className={m.overlay}>
           <div className={`${m.dialog} ${pc.dialogWide}`} style={{ maxHeight: 'calc(100vh - 48px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <div className={m.header}>
               <div>
-                <h2 className={m.title}>{editTarget ? 'Editar protocolo' : 'Nuevo protocolo'}</h2>
-                <p className={m.subtitle}>
-                  {editTarget ? 'Modifica el protocolo y sus reglas de seguridad' : 'Define el perfil de protocolo y sus reglas de seguridad'}
-                </p>
+                <h2 className={m.title}>{editId ? 'Editar protocolo' : 'Nuevo protocolo'}</h2>
+                <p className={m.subtitle}>{editId ? 'Ajusta el perfil y sus reglas. Los cambios aplican de inmediato.' : 'Define el perfil de protocolo y sus reglas de seguridad'}</p>
               </div>
               <button className={m.close} onClick={closeModals}><IconClose /></button>
             </div>
 
             <div className={`${m.body} ${pc.modalBody}`} style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-              {formError && <p className={m.error}>{formError}</p>}
-
-              {/* ── Info básica ── */}
+              {editLoading && <p className={pc.sectionSubtitle}><span className={ui.spinner} />Cargando protocolo…</p>}
+              {editId && editActiveTrips > 0 && (
+                <p className={m.warnNote}>
+                  Este protocolo está asignado a {editActiveTrips} {editActiveTrips === 1 ? 'viaje programado o en curso' : 'viajes programados o en curso'}. Los cambios en las reglas se aplicarán a esos viajes.
+                </p>
+              )}
               <div className={pc.sectionTitle}>Información general</div>
               <div className={m.grid}>
-                <div className={`${m.field} ${m.full}`}>
+                <div className={`${m.field} ${m.full}`} data-field="name">
                   <label className={m.label}>Nombre <span className={m.req}>*</span></label>
                   <input
-                    className={m.input}
+                    className={`${m.input} ${invalid(fieldErrors, 'name')}`}
                     placeholder="Ej. Carga de Alto Valor"
                     maxLength={80}
+                    autoFocus
                     value={form.name}
-                    onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                    onChange={e => { setForm(f => ({ ...f, name: e.target.value })); setFieldErrors(x => withoutError(x, 'name')) }}
                   />
+                  <FieldError message={fieldErrors.name} />
                 </div>
-                <div className={`${m.field} ${m.full}`}>
+                <div className={`${m.field} ${m.full}`} data-field="description">
                   <label className={m.label}>Descripción</label>
                   <textarea
-                    className={m.textarea}
+                    className={`${m.textarea} ${invalid(fieldErrors, 'description')}`}
                     placeholder="Describe el propósito de este protocolo…"
                     maxLength={300}
                     rows={2}
@@ -847,6 +958,7 @@ export default function ProtocolsContent() {
                           rule={form.rules[idx]}
                           index={idx}
                           onChange={updateRule}
+                          errors={ruleErrors[idx]}
                         />
                       )
                     })}
@@ -856,9 +968,10 @@ export default function ProtocolsContent() {
             </div>
 
             <div className={m.footer}>
+              {formError && <p className={`${m.error} ${m.footerNote}`} role="alert">{formError}</p>}
               <button className={pc.btnCancel} onClick={closeModals} disabled={saving}>Cancelar</button>
-              <button className={pc.btnSave} onClick={handleSave} disabled={saving}>
-                {saving ? 'Guardando…' : <><IconSave /> Guardar</>}
+              <button className={pc.btnSave} onClick={handleSave} disabled={saving || editLoading}>
+                {saving ? 'Guardando…' : <><IconSave /> {editId ? 'Guardar cambios' : 'Guardar'}</>}
               </button>
             </div>
           </div>
@@ -878,15 +991,14 @@ export default function ProtocolsContent() {
             </div>
             <div className={m.body}>
               {formError && <p className={m.error}>{formError}</p>}
-              <p style={{ color: '#cbd5e1', margin: 0 }}>
-                ¿Estás seguro de que deseas eliminar{' '}
-                <strong style={{ color: '#f1f5f9' }}>"{deleteTarget.name}"</strong>?
-                {deleteTarget.active_rules > 0 && (
-                  <span style={{ display:'block', marginTop:8, color:'#f87171', fontSize:13 }}>
-                    ⚠ Este protocolo tiene {deleteTarget.active_rules} regla{deleteTarget.active_rules>1?'s':''} activa{deleteTarget.active_rules>1?'s':''}.
-                  </span>
-                )}
+              <p className={m.message}>
+                ¿Estás seguro de que deseas eliminar <strong>"{deleteTarget.name}"</strong>?
               </p>
+              {deleteTarget.active_rules > 0 && (
+                <p className={m.warnNote}>
+                  Este protocolo tiene {deleteTarget.active_rules} regla{deleteTarget.active_rules > 1 ? 's' : ''} activa{deleteTarget.active_rules > 1 ? 's' : ''}. Los viajes que lo usan impiden eliminarlo.
+                </p>
+              )}
             </div>
             <div className={m.footer}>
               <button className={pc.btnCancel} onClick={closeModals} disabled={deleting}>Cancelar</button>
@@ -897,6 +1009,8 @@ export default function ProtocolsContent() {
           </div>
         </div>
       )}
+
+      <Toast message={toast} />
     </div>
   )
 }
