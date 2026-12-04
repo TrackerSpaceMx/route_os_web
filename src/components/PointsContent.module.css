@@ -6,7 +6,7 @@
 .pointName {
   font-size: 14px;
   font-weight: 700;
-  color: #f1f5f9;
+  color: var(--tx);
 }
 
 /* ── Categoría (pill con ícono) ── */
@@ -21,18 +21,18 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.catAirport   { background: #0c1f4a; color: #60a5fa; border-color: #1e40af; }
-.catStation   { background: #2a1747; color: #c084fc; border-color: #6b21a8; }
-.catTerminal  { background: #35280a; color: #facc15; border-color: #854d0e; }
-.catWarehouse { background: #06283a; color: #22d3ee; border-color: #0e7490; }
-.catStop      { background: #06301d; color: #4ade80; border-color: #15803d; }
-.catOther     { background: transparent; color: #cbd5e1; border-color: #334155; }
+.catAirport   { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.catStation   { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
+.catTerminal  { background: #fffbeb; color: #b45309; border-color: #fed7aa; }
+.catWarehouse { background: #eff6ff; color: #0e7490; border-color: #a5f3fc; }
+.catStop      { background: #ecfdf3; color: #15803d; border-color: #bbf7d0; }
+.catOther     { background: transparent; color: var(--tx2); border-color: var(--line); }
 
 /* ── Coordenadas — monospace plano ── */
 .coords {
   font-family: ui-monospace, 'Roboto Mono', monospace;
   font-size: 12.5px;
-  color: #7a8fa8;
+  color: var(--mut);
   white-space: nowrap;
 }
 .nowrap { white-space: nowrap; }
@@ -51,11 +51,11 @@ form.formDialog { max-width: 860px; }
   position: relative;
   isolation: isolate;
   height: 340px;
-  border: 1px solid #27374c;
+  border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
 }
-.mapWrap :global(.leaflet-container) { height: 100%; width: 100%; background: #181a1b; font-family: inherit; }
+.mapWrap :global(.leaflet-container) { height: 100%; width: 100%; background: var(--card); font-family: inherit; }
 
 @media (max-width: 560px) {
   .geoRow { flex-direction: column; }

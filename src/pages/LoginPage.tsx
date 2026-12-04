@@ -1,9 +1,10 @@
 import LeftPanel from '../components/LeftPanel'
 import RightPanel from '../components/RightPanel'
+import styles from './AuthPage.module.css'
 
 export default function LoginPage() {
   return (
-    <div style={{ display: 'flex', width: '100%', minHeight: '100vh', flexWrap: 'wrap' }}>
+    <div className={styles.root}>
       <LeftPanel />
       <RightPanel />
     </div>

@@ -3,10 +3,15 @@ import { useAuth } from '../context/AuthContext'
 import m  from './UsersModal.module.css'
 import ui from './UsersView.module.css'
 import f  from './TripAssignmentForm.module.css'
+import { API } from '../config'
+import Toast from './Toast'
+import FieldError from './FieldError'
+import { apiMessage, collect, focusFirstError, invalid, rules, withoutError } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 type TripStatus = 'scheduled' | 'in_progress' | 'completed' | 'cancelled' | string
-type Modal = 'none' | 'create' | 'delete'
+type Modal = 'none' | 'create' | 'edit' | 'delete'
 
 interface Trip {
   trip_id: string
@@ -68,7 +73,6 @@ interface TripForm {
 }
 
 const EMPTY_FORM: TripForm = { route_id: '', driver_id: '', folio: '', protocol_profile_id: '', use_phone: false, use_phone_secondary: false, vehicle_name: '', vehicle_plate: '', scheduled_departure: '', stops: [] }
-const API       = 'http://localhost:8084'
 const PAGE_SIZE = 8
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -115,6 +119,7 @@ const P = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
 const IconSearch = () => <svg {...P} width={15} height={15}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
 const IconPlus   = () => <svg {...P} width={15} height={15}><path d="M12 5v14M5 12h14"/></svg>
 const IconTrash  = () => <svg {...P}><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>
+const IconEdit   = () => <svg {...P}><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
 const IconClose  = () => <svg {...P} width={20} height={20}><path d="M18 6 6 18M6 6l12 12"/></svg>
 const IconTruck  = () => <svg {...P}><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>
 const IconRoute  = () => <svg {...P}><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
@@ -240,10 +245,15 @@ export default function TripAssignmentContent() {
   const [modal,       setModal]       = useState<Modal>('none')
   const [form,        setForm]        = useState<TripForm>(EMPTY_FORM)
   const [formError,   setFormError]   = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting,  setSubmitting]  = useState(false)
   const [toast,       setToast]       = useState<string | null>(null)
   const [selected,    setSelected]    = useState<Trip | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [editId,      setEditId]      = useState<string | null>(null)
+  const [editDriver,  setEditDriver]  = useState<string | null>(null)
+  const [editVehicle, setEditVehicle] = useState<VehicleOption | null>(null)
+  const [editLoading, setEditLoading] = useState(false)
 
   // ── Fetch trips ──────────────────────────────────────────────────────────────
   const fetchTrips = async () => {
@@ -377,66 +387,144 @@ export default function TripAssignmentContent() {
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
   useEffect(() => setPage(1), [search])
 
-  const selectedDriver  = driverOptions.find(d => d.id === form.driver_id) ?? null
+  const driverChoices = driverOptions.map(d => d.id === editDriver ? { ...d, available: true } : d)
+  const vehicleChoices = editVehicle && !vehicleOptions.some(v => v.plate === editVehicle.plate && v.vehicle_name === editVehicle.vehicle_name)
+    ? [editVehicle, ...vehicleOptions]
+    : vehicleOptions
+  const selectedDriver  = driverChoices.find(d => d.id === form.driver_id) ?? null
   // Cada teléfono se envía solo si se marcó y el operador lo tiene registrado
   const chosenPhone          = selectedDriver && form.use_phone           ? selectedDriver.phone           : ''
   const chosenPhoneSecondary = selectedDriver && form.use_phone_secondary ? selectedDriver.phone_secondary : ''
   const vehicleKey = (v: VehicleOption) => `${v.plate}||${v.vehicle_name}`
-  const selectedVehicle = vehicleOptions.find(v => v.plate === form.vehicle_plate && v.vehicle_name === form.vehicle_name) ?? null
+  const selectedVehicle = vehicleChoices.find(v => v.plate === form.vehicle_plate && v.vehicle_name === form.vehicle_name) ?? null
 
-  const driverSelectOptions: SelectOption[] = driverOptions.map(d => ({
+  const driverSelectOptions: SelectOption[] = driverChoices.map(d => ({
     key: d.id,
     label: d.name,
     meta: d.employee_number ? `No. ${d.employee_number}` : 'Sin número de empleado',
     disabled: !d.available,
     tag: d.available ? undefined : 'No disponible',
   }))
-  const vehicleSelectOptions: SelectOption[] = vehicleOptions.map(v => ({
+  const vehicleSelectOptions: SelectOption[] = vehicleChoices.map(v => ({
     key: vehicleKey(v), label: v.vehicle_name, meta: v.plate ? `Placa ${v.plate}` : 'Sin placa',
   }))
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3000) }
 
   const openCreate = () => {
-    setForm(EMPTY_FORM); setFormError(null); setWaypointsError(null)
+    setEditId(null); setEditDriver(null); setEditVehicle(null)
+    setForm(EMPTY_FORM); setFormError(null); setFieldErrors({}); setWaypointsError(null)
     vehiclesReqRef.current++; setVehicleOptions([]); setVehiclesError(null); setVehiclesLoading(false)
     setModal('create'); fetchCatalogs()
   }
-  const closeModal = () => setModal('none')
+  const closeModal = () => { setModal('none'); setEditId(null); setEditDriver(null); setEditVehicle(null) }
+
+  const openEdit = async (t: Trip) => {
+    setForm(EMPTY_FORM); setFormError(null); setFieldErrors({}); setWaypointsError(null)
+    vehiclesReqRef.current++; setVehicleOptions([]); setVehiclesError(null)
+    setEditId(t.trip_id); setEditLoading(true); setModal('edit')
+    fetchCatalogs()
+    try {
+      const res = await fetch(`${API}/trip-assigment/${t.trip_id}`, { headers: { Authorization: `Bearer ${token}` } })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json?.data) throw new Error(apiMessage(json, 'No se pudo cargar el viaje'))
+      const d = json.data as Record<string, unknown>
+      if (d.status !== 'scheduled') throw new Error('Solo se pueden editar viajes programados')
+      const stops = Array.isArray(d.stops) ? d.stops as Record<string, unknown>[] : []
+      const local = (v: unknown) => v ? String(v).slice(0, 16) : ''
+      setEditDriver(String(d.driver_id ?? ''))
+      setEditVehicle({ vehicle_name: String(d.vehicle_name ?? ''), plate: String(d.vehicle_plate ?? '') })
+      setForm({
+        route_id: String(d.route_id ?? ''),
+        driver_id: String(d.driver_id ?? ''),
+        folio: String(d.folio ?? ''),
+        protocol_profile_id: String(d.protocol_profile_id ?? ''),
+        use_phone: Boolean(d.driver_phone),
+        use_phone_secondary: Boolean(d.driver_phone_secondary),
+        vehicle_name: String(d.vehicle_name ?? ''),
+        vehicle_plate: String(d.vehicle_plate ?? ''),
+        scheduled_departure: local(d.scheduled_departure),
+        stops: stops.map(st => ({
+          waypoint_id: String(st.waypoint_id ?? ''),
+          name: String(st.label ?? 'Parada'),
+          dwell_time: st.dwell_time === null || st.dwell_time === undefined ? '' : String(Math.round(Number(st.dwell_time) / 60)),
+          expected_arrival: local(st.expected_arrival),
+        })),
+      })
+      fetchVehiclesForRoute(String(d.route_id ?? ''))
+    } catch (e: unknown) {
+      setFormError(e instanceof Error ? e.message : 'No se pudo cargar el viaje')
+    } finally {
+      setEditLoading(false)
+    }
+  }
   const openDelete = (t: Trip) => { setSelected(t); setDeleteError(null); setModal('delete') }
 
   const handleRouteChange = (id: string) => {
     // Cambiar de ruta invalida el vehículo elegido: la lista depende de la ruta
+    setEditVehicle(null)
     setForm(f => ({ ...f, route_id: id, vehicle_name: '', vehicle_plate: '' }))
+    setFieldErrors(x => withoutError(withoutError(x, 'route_id'), 'vehicle'))
     fetchRouteWaypoints(id)
     fetchVehiclesForRoute(id)
   }
-  const updateStop = (i: number, patch: Partial<Pick<Stop, 'dwell_time' | 'expected_arrival'>>) =>
+  const updateStop = (i: number, patch: Partial<Pick<Stop, 'dwell_time' | 'expected_arrival'>>) => {
     setForm(f => ({ ...f, stops: f.stops.map((s, j) => j === i ? { ...s, ...patch } : s) }))
+    setFieldErrors(x => withoutError(x, 'dwell_time' in patch ? `stop_dwell_${i}` : `stop_eta_${i}`))
+  }
+
+  const clearError = (field: string) => setFieldErrors(x => withoutError(x, field))
+
+  const validateTrip = (): FieldErrors => {
+    const base = collect({
+      route_id: [rules.required(form.route_id, 'La ruta')],
+      folio: [rules.required(form.folio, 'El folio'), rules.maxLen(form.folio, 255, 'El folio')],
+      scheduled_departure: [rules.required(form.scheduled_departure, 'La salida programada'), rules.futureDate(form.scheduled_departure, 'La salida programada')],
+      vehicle: [
+        !form.route_id ? '' : vehiclesLoading ? 'Espera a que terminen de cargar los vehículos' : !selectedVehicle ? 'Selecciona un vehículo' : !selectedVehicle.plate ? 'El vehículo no tiene placa registrada en FullTrack' : '',
+      ],
+      driver: [
+        !selectedDriver ? 'Selecciona un operador' : !selectedDriver.available ? 'El operador está en otro viaje' : !selectedDriver.employee_number ? 'El operador no tiene número de empleado' : '',
+      ],
+      phones: [
+        selectedDriver && !selectedDriver.phone && !selectedDriver.phone_secondary ? 'El operador no tiene teléfonos; regístralos en Conductores' : '',
+        selectedDriver && !chosenPhone && !chosenPhoneSecondary ? 'Selecciona al menos un teléfono' : '',
+      ],
+      protocol_profile_id: [rules.required(form.protocol_profile_id, 'El protocolo')],
+      stops: [form.route_id && !waypointsLoading && form.stops.length === 0 ? 'La ruta no tiene paradas; agrégalas en Mis rutas' : ''],
+    })
+    const departure = form.scheduled_departure ? new Date(form.scheduled_departure).getTime() : NaN
+    let prev = departure
+    form.stops.forEach((st, i) => {
+      const dwell = st.dwell_time.trim()
+      const dwellMsg = !dwell ? 'Indica la espera' : rules.integer(dwell, 'La espera') || rules.number(dwell, 'La espera', 0, 1440)
+      if (dwellMsg) base[`stop_dwell_${i}`] = dwellMsg
+      if (!st.expected_arrival) {
+        base[`stop_eta_${i}`] = 'Indica la llegada estimada'
+        return
+      }
+      const eta = new Date(st.expected_arrival).getTime()
+      if (Number.isFinite(prev) && eta <= prev) {
+        base[`stop_eta_${i}`] = i === 0 ? 'Debe ser posterior a la salida programada' : `Debe ser posterior a la llegada de la parada ${i}`
+      }
+      prev = eta
+    })
+    return base
+  }
 
   const handleSubmit = async () => {
-    if (!form.route_id) { setFormError('Selecciona una ruta'); return }
-    if (!form.folio.trim()) { setFormError('Escribe el folio del viaje'); return }
-    if (!form.scheduled_departure) { setFormError('Indica la salida programada'); return }
-    if (vehiclesLoading) { setFormError('Espera a que terminen de cargar los vehículos de la ruta'); return }
-    if (!selectedVehicle) { setFormError('Selecciona un vehículo'); return }
-    if (!selectedVehicle.plate) { setFormError('El vehículo seleccionado no tiene placa registrada'); return }
-    if (!selectedDriver) { setFormError('Selecciona un operador'); return }
-    if (!selectedDriver.employee_number) { setFormError('El operador seleccionado no tiene número de empleado registrado'); return }
-    if (!selectedDriver.phone && !selectedDriver.phone_secondary) { setFormError('El operador seleccionado no tiene teléfono registrado'); return }
-    if (!chosenPhone && !chosenPhoneSecondary) { setFormError('Selecciona al menos un teléfono del operador'); return }
-    if (!form.protocol_profile_id) { setFormError('Selecciona un protocolo'); return }
-    if (form.stops.length === 0) { setFormError('La ruta no tiene paradas configuradas'); return }
-    for (const s of form.stops) {
-      const v = Number(s.dwell_time)
-      if (!s.dwell_time.trim() || isNaN(v) || v < 0) { setFormError('El tiempo de espera debe ser un número válido en todas las paradas'); return }
-      if (!Number.isInteger(v)) { setFormError('El tiempo de espera debe ser un entero (sin decimales)'); return }
-      if (!s.expected_arrival)  { setFormError('Indica la hora de llegada en todas las paradas'); return }
+    const found = validateTrip()
+    setFieldErrors(found)
+    if (Object.keys(found).length) {
+      setFormError(Object.keys(found).length > 1 ? `Revisa los ${Object.keys(found).length} campos marcados en rojo` : null)
+      focusFirstError(found)
+      return
     }
+    if (!selectedVehicle || !selectedDriver) return
     setSubmitting(true); setFormError(null)
     try {
-      const res = await fetch(`${API}/trip-assigment`, {
-        method: 'POST',
+      const res = await fetch(editId ? `${API}/trip-assigment/${editId}` : `${API}/trip-assigment`, {
+        method: editId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           route_id:      form.route_id,
@@ -457,11 +545,25 @@ export default function TripAssignmentContent() {
         }),
       })
       if (!res.ok) {
-        const body = await res.json().catch(() => null) as { detail?: { message?: string } | string } | null
-        const detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.message
-        throw new Error(detail ?? 'No se pudo crear el viaje')
+        const body = await res.json().catch(() => null)
+        const raw = JSON.stringify(body ?? '')
+        if (res.status === 409 && /driver/i.test(raw)) {
+          setFieldErrors({ driver: 'El operador está en otro viaje' })
+          focusFirstError({ driver: 'x' })
+          throw new Error('El operador está en otro viaje')
+        }
+        if (res.status === 409 && /scheduled/i.test(raw)) {
+          throw new Error('El viaje ya inició o terminó; solo se pueden editar viajes programados')
+        }
+        if (res.status === 409) {
+          setFieldErrors({ folio: 'Ya existe un viaje con ese folio' })
+          focusFirstError({ folio: 'x' })
+          throw new Error('Ya existe un viaje con ese folio')
+        }
+        throw new Error(apiMessage(body, editId ? 'No se pudo guardar el viaje' : 'No se pudo crear el viaje'))
       }
-      await fetchTrips(); closeModal(); showToast('Viaje creado correctamente')
+      const wasEdit = Boolean(editId)
+      await fetchTrips(); closeModal(); showToast(wasEdit ? 'Viaje actualizado correctamente' : 'Viaje creado correctamente')
     } catch (e: unknown) {
       setFormError(e instanceof Error ? e.message : 'Error al guardar')
     } finally { setSubmitting(false) }
@@ -544,15 +646,15 @@ export default function TripAssignmentContent() {
                   <td>
                     <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                       <span style={{ display:'flex', alignItems:'center', justifyContent:'center',
-                        width:30, height:30, borderRadius:8, background:'#1e293b', color:'#60a5fa', flexShrink:0 }}>
+                        width:30, height:30, borderRadius:8, background:'#f3f4f6', color:'#1d4ed8', flexShrink:0 }}>
                         <IconTruck />
                       </span>
-                      <span style={{ color:'#94a3b8', fontWeight:600, fontSize:13 }}>#{trip.display_id}</span>
+                      <span style={{ color:'#6b7280', fontWeight:600, fontSize:13 }}>#{trip.display_id}</span>
                     </div>
                   </td>
                   <td>
                     <div style={{ display:'flex', alignItems:'center', gap:6 }}>
-                      <span style={{ color:'#60a5fa' }}><IconRoute /></span>
+                      <span style={{ color:'#1d4ed8' }}><IconRoute /></span>
                       {trip.route}
                     </div>
                   </td>
@@ -568,11 +670,15 @@ export default function TripAssignmentContent() {
                   {isAdmin && (
                     <td>
                       <div className={ui.actions}>
-                        {trip.status === 'in_progress' && (
-                          <span className={`${ui.badge} ${ui.badgeInProgress}`} style={{ fontSize: 11, padding: '3px 8px' }}>
-                            En curso
-                          </span>
-                        )}
+                        <button
+                          className={ui.action}
+                          title={trip.status === 'scheduled' ? 'Editar viaje' : 'Solo se pueden editar viajes programados'}
+                          aria-label={`Editar viaje ${trip.display_id}`}
+                          disabled={trip.status !== 'scheduled'}
+                          onClick={() => openEdit(trip)}
+                        >
+                          <IconEdit />
+                        </button>
                         <button className={`${ui.action} ${ui.actionDanger}`} title="Eliminar" onClick={() => openDelete(trip)}>
                           <IconTrash />
                         </button>
@@ -597,19 +703,19 @@ export default function TripAssignmentContent() {
       </div>
 
       {/* ── Modal: Crear viaje (solo se cierra con Cancelar o la X) ── */}
-      {modal === 'create' && isAdmin && (
+      {(modal === 'create' || modal === 'edit') && isAdmin && (
         <div className={m.overlay}>
           <div className={f.dialog} role="dialog" aria-modal="true" aria-labelledby="trip-title">
             <div className={f.head}>
               <div>
-                <h2 className={f.title} id="trip-title">Nuevo viaje</h2>
-                <p className={f.sub}>Asigna ruta, vehículo y operador, y define los tiempos de cada parada.</p>
+                <h2 className={f.title} id="trip-title">{modal === 'edit' ? 'Editar viaje' : 'Nuevo viaje'}</h2>
+                <p className={f.sub}>{modal === 'edit' ? 'Solo los viajes programados se pueden modificar. Al guardar se reemplazan los tiempos de las paradas.' : 'Asigna ruta, vehículo y operador, y define los tiempos de cada parada.'}</p>
               </div>
               <button type="button" className={f.close} onClick={closeModal} aria-label="Cerrar"><IconClose /></button>
             </div>
 
             <div className={f.body}>
-              {formError && <div className={f.alertErr} role="alert"><span aria-hidden="true">⚠</span>{formError}</div>}
+              {editLoading && <p className={f.loadingNote}><span className={ui.spinner} />Cargando datos del viaje…</p>}
 
               {/* Información general */}
               <section className={f.card}>
@@ -619,13 +725,13 @@ export default function TripAssignmentContent() {
                 </div>
                 <div className={f.cardBody}>
                   <div className={f.grid}>
-                    <div className={`${f.field} ${f.span2}`}>
+                    <div className={`${f.field} ${f.span2}`} data-field="route_id">
                       <label className={f.label} htmlFor="trip-route">Ruta<span className={f.req}>*</span></label>
                       <div className={f.inputWrap}>
                         <span className={f.inputIcon}><IconRoute /></span>
                         <select
                           id="trip-route"
-                          className={`${f.select} ${f.withIcon}`}
+                          className={`${f.select} ${f.withIcon} ${invalid(fieldErrors, 'route_id')}`}
                           value={form.route_id}
                           onChange={e => handleRouteChange(e.target.value)}
                         >
@@ -633,33 +739,36 @@ export default function TripAssignmentContent() {
                           {routeOptions.map(r => <option key={r.route_id} value={r.route_id}>{r.route_name}</option>)}
                         </select>
                       </div>
+                      <FieldError message={fieldErrors.route_id} />
                     </div>
 
-                    <div className={f.field}>
+                    <div className={f.field} data-field="folio">
                       <label className={f.label} htmlFor="trip-folio">Folio del viaje<span className={f.req}>*</span></label>
                       <input
                         id="trip-folio"
-                        className={`${f.input} ${f.mono}`}
+                        className={`${f.input} ${f.mono} ${invalid(fieldErrors, 'folio')}`}
                         placeholder="Ej. TRP-2026-0153"
                         maxLength={255}
                         value={form.folio}
-                        onChange={e => setForm(p => ({ ...p, folio: e.target.value }))}
+                        onChange={e => { setForm(p => ({ ...p, folio: e.target.value })); clearError('folio') }}
                       />
+                      <FieldError message={fieldErrors.folio} />
                     </div>
 
-                    <div className={f.field}>
+                    <div className={f.field} data-field="scheduled_departure">
                       <label className={f.label} htmlFor="trip-departure">Salida programada<span className={f.req}>*</span></label>
                       <input
                         id="trip-departure"
-                        className={`${f.input} ${f.dateInput}`}
+                        className={`${f.input} ${f.dateInput} ${invalid(fieldErrors, 'scheduled_departure')}`}
                         type="datetime-local"
                         value={form.scheduled_departure}
-                        onChange={e => setForm(p => ({ ...p, scheduled_departure: e.target.value }))}
+                        onChange={e => { setForm(p => ({ ...p, scheduled_departure: e.target.value })); clearError('scheduled_departure'); clearError('stop_eta_0') }}
                       />
+                      <FieldError message={fieldErrors.scheduled_departure} />
                     </div>
 
                     {/* Vehículo (catálogo de /vehicles/{route_id}) */}
-                    <div className={f.field}>
+                    <div className={`${f.field} ${fieldErrors.vehicle ? f.fieldInvalid : ''}`} data-field="vehicle">
                       <span className={f.label} id="trip-vehicle-label">Vehículo<span className={f.req}>*</span></span>
                       <SearchSelect
                         labelId="trip-vehicle-label"
@@ -678,8 +787,10 @@ export default function TripAssignmentContent() {
                         onSelect={key => {
                           const v = vehicleOptions.find(x => vehicleKey(x) === key)
                           if (v) setForm(p => ({ ...p, vehicle_name: v.vehicle_name, vehicle_plate: v.plate }))
+                          clearError('vehicle')
                         }}
                       />
+                      <FieldError message={fieldErrors.vehicle} />
                       {!form.route_id && <p className={f.hint}>Selecciona una ruta para ver sus vehículos.</p>}
                       {form.route_id && vehiclesError && <p className={f.error}>{vehiclesError}</p>}
                       {form.route_id && !vehiclesLoading && !vehiclesError && vehicleOptions.length === 0 && (
@@ -702,7 +813,7 @@ export default function TripAssignmentContent() {
                     </div>
 
                     {/* Operador */}
-                    <div className={f.field}>
+                    <div className={`${f.field} ${fieldErrors.driver ? f.fieldInvalid : ''}`} data-field="driver">
                       <span className={f.label} id="trip-driver-label">Operador<span className={f.req}>*</span></span>
                       <SearchSelect
                         labelId="trip-driver-label"
@@ -722,8 +833,11 @@ export default function TripAssignmentContent() {
                             use_phone: !!d?.phone,
                             use_phone_secondary: !d?.phone && !!d?.phone_secondary,
                           }))
+                          clearError('driver')
+                          clearError('phones')
                         }}
                       />
+                      <FieldError message={fieldErrors.driver} />
                     </div>
 
                     {/* Se completan solos al elegir el operador */}
@@ -741,7 +855,7 @@ export default function TripAssignmentContent() {
                       </div>
                     </div>
 
-                    <div className={f.field}>
+                    <div className={f.field} data-field="phones">
                       <span className={f.label} id="trip-phone-label">Teléfonos del operador<span className={f.req}>*</span></span>
                       <div className={f.checkGroup} role="group" aria-labelledby="trip-phone-label">
                         {([
@@ -756,7 +870,7 @@ export default function TripAssignmentContent() {
                               type="checkbox"
                               checked={form[key] && !!number}
                               disabled={!number}
-                              onChange={e => setForm(p => ({ ...p, [key]: e.target.checked }))}
+                              onChange={e => { setForm(p => ({ ...p, [key]: e.target.checked })); clearError('phones') }}
                             />
                             <span className={f.checkIcon}><IconPhone /></span>
                             <span className={f.checkLabel}>{label}</span>
@@ -767,21 +881,19 @@ export default function TripAssignmentContent() {
                       <p className={f.hint}>
                         {selectedDriver ? 'Puedes elegir uno o ambos.' : 'Primero elige un operador.'}
                       </p>
-                      {selectedDriver && !selectedDriver.phone && !selectedDriver.phone_secondary && (
-                        <p className={f.error}>Este operador no tiene teléfonos registrados</p>
-                      )}
+                      <FieldError message={fieldErrors.phones} />
                     </div>
 
-                    <div className={f.field}>
+                    <div className={f.field} data-field="protocol_profile_id">
                       <label className={f.label} htmlFor="trip-protocol">Protocolo<span className={f.req}>*</span></label>
                       <div className={f.inputWrap}>
                         <span className={f.inputIcon}><IconShield /></span>
                         <select
                           id="trip-protocol"
-                          className={`${f.select} ${f.withIcon}`}
+                          className={`${f.select} ${f.withIcon} ${invalid(fieldErrors, 'protocol_profile_id')}`}
                           value={form.protocol_profile_id}
                           disabled={protocolOptions.length === 0}
-                          onChange={e => setForm(p => ({ ...p, protocol_profile_id: e.target.value }))}
+                          onChange={e => { setForm(p => ({ ...p, protocol_profile_id: e.target.value })); clearError('protocol_profile_id') }}
                         >
                           <option value="">{protocolOptions.length === 0 ? 'Sin protocolos disponibles' : 'Selecciona un protocolo'}</option>
                           {protocolOptions.map(x => (
@@ -790,6 +902,7 @@ export default function TripAssignmentContent() {
                         </select>
                       </div>
                       {protocolOptions.length === 0 && <p className={f.error}>Crea un protocolo en la sección Protocolos</p>}
+                      <FieldError message={fieldErrors.protocol_profile_id} />
                     </div>
                   </div>
                 </div>
@@ -809,7 +922,7 @@ export default function TripAssignmentContent() {
                     {waypointsLoading && <p className={f.loading}><span className={f.spinner} /> Cargando paradas…</p>}
                     {waypointsError && <p className={f.error}>{waypointsError}</p>}
                     {!waypointsLoading && !waypointsError && form.stops.length === 0 && (
-                      <p className={f.muted}>Esta ruta no tiene paradas configuradas.</p>
+                      <div data-field="stops"><FieldError message={fieldErrors.stops ?? 'Esta ruta no tiene paradas configuradas.'} /></div>
                     )}
                     <div className={f.stops}>
                       {form.stops.map((stop, i) => (
@@ -819,26 +932,28 @@ export default function TripAssignmentContent() {
                             <span className={f.stopName}>{stop.name}</span>
                           </div>
                           <div className={f.stopGrid}>
-                            <div className={f.field}>
+                            <div className={f.field} data-field={`stop_dwell_${i}`}>
                               <label className={f.label} htmlFor={`stop-dwell-${i}`}>Espera (min)<span className={f.req}>*</span></label>
                               <input
                                 id={`stop-dwell-${i}`}
-                                className={f.input}
+                                className={`${f.input} ${invalid(fieldErrors, `stop_dwell_${i}`)}`}
                                 type="number" min={0} step={1} placeholder="5"
                                 value={stop.dwell_time}
                                 onChange={e => updateStop(i, { dwell_time: e.target.value.replace(/[.,].*$/, '') })}
                                 onKeyDown={e => { if (e.key === '.' || e.key === ',') e.preventDefault() }}
                               />
+                              <FieldError message={fieldErrors[`stop_dwell_${i}`]} />
                             </div>
-                            <div className={f.field}>
+                            <div className={f.field} data-field={`stop_eta_${i}`}>
                               <label className={f.label} htmlFor={`stop-eta-${i}`}>Llegada estimada<span className={f.req}>*</span></label>
                               <input
                                 id={`stop-eta-${i}`}
-                                className={`${f.input} ${f.dateInput}`}
+                                className={`${f.input} ${f.dateInput} ${invalid(fieldErrors, `stop_eta_${i}`)}`}
                                 type="datetime-local"
                                 value={stop.expected_arrival}
                                 onChange={e => updateStop(i, { expected_arrival: e.target.value })}
                               />
+                              <FieldError message={fieldErrors[`stop_eta_${i}`]} />
                             </div>
                           </div>
                         </div>
@@ -850,9 +965,10 @@ export default function TripAssignmentContent() {
             </div>
 
             <div className={f.foot}>
+              {formError && <p className={f.footError} role="alert">{formError}</p>}
               <button type="button" className={`${f.btn} ${f.btnGhost}`} onClick={closeModal} disabled={submitting}>Cancelar</button>
-              <button type="button" className={`${f.btn} ${f.btnPrimary}`} onClick={handleSubmit} disabled={submitting}>
-                {submitting ? 'Guardando…' : 'Crear viaje'}
+              <button type="button" className={`${f.btn} ${f.btnPrimary}`} onClick={handleSubmit} disabled={submitting || editLoading}>
+                {submitting ? 'Guardando…' : modal === 'edit' ? 'Guardar cambios' : 'Crear viaje'}
               </button>
             </div>
           </div>
@@ -872,39 +988,26 @@ export default function TripAssignmentContent() {
             </div>
             <div className={m.body}>
               {deleteError && <p className={m.error}>{deleteError}</p>}
-              <p style={{ color:'#cbd5e1', margin:0 }}>
-                ¿Estás seguro de que deseas eliminar el viaje{' '}
-                <strong style={{ color:'#f1f5f9' }}>#{selected.display_id}</strong>
+              <p className={m.message}>
+                ¿Estás seguro de que deseas eliminar el viaje <strong>#{selected.display_id}</strong>
                 {selected.route !== '—' && <> ({selected.route})</>}?
               </p>
+              {selected.status === 'in_progress' && (
+                <p className={m.warnNote}>Este viaje está en curso. Al eliminarlo se deja de monitorear y se pierde su historial.</p>
+              )}
             </div>
             <div className={m.footer}>
-              <button
-                style={{ background:'transparent', border:'1px solid #334155', color:'#94a3b8',
-                  borderRadius:8, padding:'8px 18px', cursor:'pointer', fontSize:14 }}
-                onClick={closeModal} disabled={submitting}
-              >Cancelar</button>
-              <button
-                style={{ background:'#dc2626', color:'#fff', border:'none', borderRadius:8,
-                  padding:'8px 20px', cursor:'pointer', fontSize:14, fontWeight:600,
-                  display:'flex', alignItems:'center', gap:6 }}
-                onClick={handleDelete} disabled={submitting}
-              >{submitting ? 'Eliminando…' : <><IconTrash /> Eliminar</>}</button>
+              <button type="button" className={`${m.btn} ${m.btnGhost}`} onClick={closeModal} disabled={submitting}>Cancelar</button>
+              <button type="button" className={`${m.btn} ${m.btnDanger}`} onClick={handleDelete} disabled={submitting}>
+                {submitting ? 'Eliminando…' : <><IconTrash /> Eliminar</>}
+              </button>
             </div>
           </div>
         </div>
       )}
 
       {/* ── Toast ── */}
-      {toast && (
-        <div style={{
-          position:'fixed', bottom:24, right:24, zIndex:9999,
-          background:'#16a34a', color:'#fff',
-          padding:'12px 20px', borderRadius:10,
-          fontWeight:500, fontSize:14,
-          boxShadow:'0 4px 16px rgba(0,0,0,.25)',
-        }}>✓ {toast}</div>
-      )}
+      <Toast message={toast} />
     </div>
   )
 }

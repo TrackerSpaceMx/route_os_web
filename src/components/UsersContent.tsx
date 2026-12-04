@@ -3,6 +3,11 @@ import { useAuth } from '../context/AuthContext'
 import EyeIcon from './EyeIcon'
 import m from './UsersModal.module.css'        // modales de usuarios
 import ui from './UsersView.module.css'        // vista de lista de usuarios
+import { API } from '../config'
+import Toast from './Toast'
+import FieldError from './FieldError'
+import { apiMessage, collect, focusFirstError, invalid, rules, withoutError } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
 
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -50,7 +55,6 @@ const EMPTY_FORM: UserForm = {
 
 type RoleFilter = 'all' | Role
 
-const API = 'http://localhost:8084'
 const PAGE_SIZE = 8
 
 function translateRole(role: Role) {
@@ -194,6 +198,7 @@ export default function UsersContent() {
   const [selected,   setSelected]   = useState<User | null>(null)
   const [form,       setForm]       = useState<UserForm>(EMPTY_FORM)
   const [formError,  setFormError]  = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [resetError, setResetError] = useState<string | null>(null)
@@ -304,14 +309,18 @@ export default function UsersContent() {
     }
   }
 
-  const toggleClient = (id: string) =>
+  const toggleClient = (id: string) => {
+    setFieldErrors(x => withoutError(x, 'clients'))
     setSelectedClientIds(prev =>
       prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
     )
+  }
 
   const allClientsSelected = clients.length > 0 && selectedClientIds.length === clients.length
-  const toggleAllClients = () =>
+  const toggleAllClients = () => {
+    setFieldErrors(x => withoutError(x, 'clients'))
     setSelectedClientIds(allClientsSelected ? [] : clients.map(c => c.id))
+  }
 
   // ── Modals ───────────────────────────────────────────────────────────────────
   const openCreate = () => {
@@ -319,6 +328,7 @@ export default function UsersContent() {
     fetchClients()
     setForm(EMPTY_FORM)
     setFormError(null)
+    setFieldErrors({})
     setSelected(null)
     setShowPassword(false)
     setSendInvitation(true)
@@ -336,6 +346,7 @@ export default function UsersContent() {
       role:           user.role,
     })
     setFormError(null)
+    setFieldErrors({})
     setShowPassword(false)
     setModal('edit')
     // Cargar empresas y luego preseleccionar las del usuario
@@ -358,44 +369,35 @@ export default function UsersContent() {
   }, [modal, submitting]) // closeModal es estable en la práctica
 
   // ── Submit ───────────────────────────────────────────────────────────────────
-  const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-  const isValidPhone = (phone: string) => /^\d{10}$/.test(phone.trim())
+  const setField = (field: keyof UserForm, value: string) => {
+    setForm(f => ({ ...f, [field]: value }))
+    setFieldErrors(x => withoutError(x, field))
+  }
+
+  const validateForm = (): FieldErrors => {
+    const uname = form.username.trim().toLowerCase()
+    const mail = form.email.trim().toLowerCase()
+    const others = users.filter(u => u.user_id !== selected?.user_id)
+    const needsClients = !(modal === 'edit' && selected?.clientes_information === 'all')
+    return collect({
+      name: [rules.required(form.name, 'El nombre completo'), rules.minLen(form.name, 3, 'El nombre'), rules.maxLen(form.name, 100, 'El nombre')],
+      email: [rules.required(form.email, 'El correo electrónico'), rules.email(form.email), rules.maxLen(form.email, 255, 'El correo'), mail && others.some(u => u.email.trim().toLowerCase() === mail) ? 'Ya existe un usuario con ese correo' : ''],
+      phone: [rules.required(form.phone, 'El teléfono'), rules.phone(form.phone)],
+      username: [rules.required(form.username, 'El nombre de usuario'), rules.minLen(form.username, 3, 'El usuario'), rules.maxLen(form.username, 50, 'El usuario'), rules.username(form.username), uname && others.some(u => u.username.trim().toLowerCase() === uname) ? 'Ese nombre de usuario ya está en uso' : ''],
+      recovery_email: [rules.required(form.recovery_email, 'El correo de recuperación'), rules.email(form.recovery_email, 'El correo de recuperación')],
+      password_hash: modal === 'create' && !sendInvitation
+        ? [rules.required(form.password_hash, 'La contraseña'), rules.password(form.password_hash)]
+        : [modal === 'edit' ? rules.password(form.password_hash) : ''],
+      clients: [needsClients && selectedClientIds.length === 0 ? 'Asigna al menos una empresa' : ''],
+    })
+  }
 
   const handleSubmit = async () => {
-    if (!form.name.trim() || !form.username.trim()) {
-      setFormError('Nombre y usuario son requeridos')
-      return
-    }
-    if (!form.email.trim()) {
-      setFormError('El correo electrónico es requerido')
-      return
-    }
-    if (!isValidEmail(form.email.trim())) {
-      setFormError('El correo electrónico no es válido')
-      return
-    }
-    if (!form.recovery_email.trim()) {
-      setFormError('El correo de recuperación es requerido')
-      return
-    }
-    if (!isValidEmail(form.recovery_email.trim())) {
-      setFormError('El correo de recuperación no es válido')
-      return
-    }
-    if (!form.phone.trim()) {
-      setFormError('El teléfono es requerido')
-      return
-    }
-    if (!isValidPhone(form.phone)) {
-      setFormError('El teléfono debe tener exactamente 10 dígitos')
-      return
-    }
-    if (modal === 'create' && !sendInvitation && !form.password_hash.trim()) {
-      setFormError('La contraseña es requerida')
-      return
-    }
-    if (selected?.clientes_information !== 'all' && selectedClientIds.length === 0) {
-      setFormError('Debes asignar al menos una empresa')
+    const found = validateForm()
+    setFieldErrors(found)
+    if (Object.keys(found).length) {
+      setFormError(Object.keys(found).length > 1 ? `Revisa los ${Object.keys(found).length} campos marcados en rojo` : null)
+      focusFirstError(found)
       return
     }
 
@@ -415,14 +417,16 @@ export default function UsersContent() {
               .map(c => ({ client_id: Number(c.id), client_name: c.name })),
           }),
         })
-        if (!res.ok) throw new Error('No se pudo crear el usuario')
+        if (!res.ok) {
+          const body = await res.json().catch(() => null)
+          throw new Error(res.status === 409 ? 'Ya existe un usuario con ese nombre de usuario o correo' : apiMessage(body, 'No se pudo crear el usuario'))
+        }
       } else if (modal === 'edit' && selected) {
         const payload: Partial<UserForm> & { clients_information?: { client_id: number; client_name: string }[] } = {}
 
-        if (form.name          !== selected.username)     payload.name           = form.name
+        if (form.name          !== selected.name)         payload.name           = form.name
         if (form.username      !== selected.username)     payload.username       = form.username
         if (form.email         !== selected.email)        payload.email          = form.email
-        if (form.role          !== selected.role)         payload.role           = form.role
         if (form.phone.trim())                            payload.phone          = form.phone
         if (form.recovery_email.trim())                   payload.recovery_email = form.recovery_email
         if (form.password_hash.trim())                    payload.password_hash  = form.password_hash
@@ -436,10 +440,15 @@ export default function UsersContent() {
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify(payload),
         })
-        if (!res.ok) throw new Error('No se pudo actualizar el usuario')
+        if (!res.ok) {
+          const body = await res.json().catch(() => null)
+          throw new Error(res.status === 409 ? 'Ya existe un usuario con ese nombre de usuario o correo' : apiMessage(body, 'No se pudo actualizar el usuario'))
+        }
       }
+      const wasCreate = modal === 'create'
       await fetchUsers()
       closeModal()
+      showToast(wasCreate ? (sendInvitation ? 'Usuario creado. Se envió la invitación por correo' : 'Usuario creado correctamente') : 'Usuario actualizado correctamente')
     } catch (e: unknown) {
       setFormError(e instanceof Error ? e.message : 'Error al guardar')
     } finally {
@@ -665,61 +674,68 @@ export default function UsersContent() {
             </div>
 
             <div className={m.body}>
-              <div className={m.field}>
+              <div className={m.field} data-field="name">
                 <label className={m.label} htmlFor="um-name">Nombre completo<span className={m.req}>*</span></label>
-                <input id="um-name" className={m.input} type="text" autoFocus
+                <input id="um-name" className={`${m.input} ${invalid(fieldErrors, 'name')}`} type="text" autoFocus
+                  placeholder="Ej. Laura Méndez"
                   value={form.name}
-                  onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+                  onChange={e => setField('name', e.target.value)} />
+                <FieldError message={fieldErrors.name} />
               </div>
 
               <div className={m.grid}>
-                <div className={m.field}>
+                <div className={m.field} data-field="email">
                   <label className={m.label} htmlFor="um-email">Correo electrónico<span className={m.req}>*</span></label>
-                  <input id="um-email" className={m.input} type="email" placeholder="nombre@empresa.mx"
+                  <input id="um-email" className={`${m.input} ${invalid(fieldErrors, 'email')}`} type="email" placeholder="nombre@empresa.mx"
                     value={form.email}
-                    onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
+                    onChange={e => setField('email', e.target.value)} />
+                  <FieldError message={fieldErrors.email} />
                 </div>
-                <div className={m.field}>
-                  <label className={m.label} htmlFor="um-phone">Teléfono</label>
-                  <input id="um-phone" className={m.input} type="tel" placeholder="5512345678"
+                <div className={m.field} data-field="phone">
+                  <label className={m.label} htmlFor="um-phone">Teléfono<span className={m.req}>*</span></label>
+                  <input id="um-phone" className={`${m.input} ${invalid(fieldErrors, 'phone')}`} type="tel" placeholder="5512345678"
                     maxLength={10}
                     value={form.phone}
-                    onChange={e => setForm(f => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                    onChange={e => setField('phone', e.target.value.replace(/\D/g, '').slice(0, 10))} />
+                  <FieldError message={fieldErrors.phone} />
                 </div>
 
                 <div className={m.field}>
                   <label className={m.label} htmlFor="um-role">Rol</label>
                   <select id="um-role" className={m.select} value={form.role}
-                    disabled={modal === 'edit' && selected?.role === 'admin'}
+                    disabled={modal === 'edit'}
                     onChange={e => setForm(f => ({ ...f, role: e.target.value as Role }))}>
                     <option value="admin">Administrador</option>
                     <option value="monitoring">Monitorista</option>
                     <option value="operator">Operador</option>
                   </select>
                   <p className={m.hint}>
-                    {modal === 'edit' && selected?.role === 'admin'
-                      ? 'El rol de administrador no puede modificarse.'
+                    {modal === 'edit'
+                      ? 'El rol se define al crear el usuario y no se puede cambiar.'
                       : ROLE_HINTS[form.role]}
                   </p>
                 </div>
-                <div className={m.field}>
+                <div className={m.field} data-field="username">
                   <label className={m.label} htmlFor="um-username">Nombre de usuario<span className={m.req}>*</span></label>
-                  <input id="um-username" className={m.input} type="text"
+                  <input id="um-username" className={`${m.input} ${invalid(fieldErrors, 'username')}`} type="text"
+                    placeholder="Ej. lmendez" autoComplete="off"
                     value={form.username}
-                    onChange={e => setForm(f => ({ ...f, username: e.target.value }))} />
+                    onChange={e => setField('username', e.target.value.replace(/\s/g, ''))} />
+                  <FieldError message={fieldErrors.username} />
                 </div>
 
-                <div className={`${m.field} ${m.full}`}>
-                  <label className={m.label} htmlFor="um-recovery">Correo de recuperación</label>
-                  <input id="um-recovery" className={m.input} type="email" placeholder="recuperacion@empresa.mx"
+                <div className={`${m.field} ${m.full}`} data-field="recovery_email">
+                  <label className={m.label} htmlFor="um-recovery">Correo de recuperación<span className={m.req}>*</span></label>
+                  <input id="um-recovery" className={`${m.input} ${invalid(fieldErrors, 'recovery_email')}`} type="email" placeholder="recuperacion@empresa.mx"
                     value={form.recovery_email}
-                    onChange={e => setForm(f => ({ ...f, recovery_email: e.target.value }))} />
+                    onChange={e => setField('recovery_email', e.target.value)} />
+                  <FieldError message={fieldErrors.recovery_email} />
                 </div>
               </div>
 
-              <div className={m.field}>
+              <div className={m.field} data-field="clients">
                   <span className={m.label} id="um-clients">
-                    Empresas asignadas
+                    Empresas asignadas<span className={m.req}>*</span>
                     {selected?.clientes_information !== 'all' && selectedClientIds.length > 0 && (
                       <span className={m.checkCount}> · {selectedClientIds.length} seleccionada{selectedClientIds.length > 1 ? 's' : ''}</span>
                     )}
@@ -744,7 +760,7 @@ export default function UsersContent() {
                       )}
 
                       {clients.length > 0 && (
-                        <div className={m.checklist} role="group" aria-labelledby="um-clients">
+                        <div className={`${m.checklist} ${invalid(fieldErrors, 'clients')}`} role="group" aria-labelledby="um-clients">
                           <label className={`${m.checkItem} ${m.checkAll}`}>
                             <input type="checkbox" checked={allClientsSelected} onChange={toggleAllClients} />
                             <span>Seleccionar todas</span>
@@ -759,6 +775,7 @@ export default function UsersContent() {
                           ))}
                         </div>
                       )}
+                      <FieldError message={fieldErrors.clients} />
                     </>
                   )}
                 </div>
@@ -790,23 +807,26 @@ export default function UsersContent() {
               )}
 
               {modal === 'create' && !sendInvitation && (
-                <div className={m.field}>
+                <div className={m.field} data-field="password_hash">
                   <label className={m.label} htmlFor="um-password">
                     Contraseña<span className={m.req}>*</span>
                   </label>
                   <div className={m.passwordWrap}>
-                    <input id="um-password" className={m.input}
+                    <input id="um-password" className={`${m.input} ${invalid(fieldErrors, 'password_hash')}`}
                       type={showPassword ? 'text' : 'password'}
                       placeholder="••••••••"
                       autoComplete="new-password"
                       value={form.password_hash}
-                      onChange={e => setForm(f => ({ ...f, password_hash: e.target.value }))} />
+                      onChange={e => setField('password_hash', e.target.value)} />
                     <button type="button" className={m.eye}
                       aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                       onClick={() => setShowPassword(v => !v)}>
                       <EyeIcon visible={showPassword} />
                     </button>
                   </div>
+                  {fieldErrors.password_hash
+                    ? <FieldError message={fieldErrors.password_hash} />
+                    : <p className={m.hint}>Mínimo 8 caracteres, combinando letras y números.</p>}
                 </div>
               )}
             </div>
@@ -875,18 +895,7 @@ export default function UsersContent() {
       )}
 
       {/* ── Toast ── */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: '24px', right: '24px',
-          background: '#22c55e', color: '#fff',
-          padding: '12px 20px', borderRadius: '8px',
-          fontWeight: 500, fontSize: '14px',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          zIndex: 9999,
-        }}>
-          ✓ {toast}
-        </div>
-      )}
+      <Toast message={toast} />
     </>
   )
 }

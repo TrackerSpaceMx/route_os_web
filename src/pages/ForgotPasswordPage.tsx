@@ -1,32 +1,48 @@
 import { useState } from 'react'
+import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import LeftPanel from '../components/LeftPanel'
-import styles from './ForgotPasswordPage.module.css'
+import FieldError from '../components/FieldError'
+import { collect, focusFirstError, invalid, rules } from '../utils/validation'
+import type { FieldErrors } from '../utils/validation'
+import f from '../components/LoginForm.module.css'
+import styles from './AuthPage.module.css'
+import { API } from '../config'
 
-type Step = 'form' | 'sent'
+const IconMail = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 5L2 7" /></svg>
+)
+const IconMailSm = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 5L2 7" /></svg>
+)
+const IconCheck = () => (
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+)
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
-  const [step, setStep] = useState<Step>('form')
+  const [sent, setSent] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<FieldErrors>({})
 
-  const handleSubmit = async () => {
-    if (!email) {
-      setError('Por favor ingresa tu correo')
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    const found = collect({ email: [rules.required(email, 'El correo'), rules.email(email)] })
+    setErrors(found)
+    if (Object.keys(found).length) {
+      focusFirstError(found)
       return
     }
-
     setLoading(true)
     setError(null)
-
     try {
-      await fetch(`http://localhost:8084/auth/recovery`, {
+      await fetch(`${API}/auth/recovery`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: email.trim() }),
       })
-      setStep('sent')
+      setSent(true)
     } catch {
       setError('No se pudo conectar al servidor. Intenta de nuevo.')
     } finally {
@@ -37,77 +53,53 @@ export default function ForgotPasswordPage() {
   return (
     <div className={styles.root}>
       <LeftPanel />
-
       <div className={styles.right}>
         <div className={styles.container}>
-
-          {step === 'form' ? (
+          {!sent ? (
             <>
-              <div className={styles.iconWrap}>
-                <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
-                  <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" fill="#38BDF8"/>
-                </svg>
-              </div>
-
+              <span className={styles.badge}><IconMail /></span>
               <h2 className={styles.title}>¿Olvidaste tu contraseña?</h2>
-              <p className={styles.subtitle}>
-                Ingresa tu correo y te enviaremos un enlace para recuperarla.
-              </p>
-              <div className={styles.inputGroup}>
-                <span className={styles.inputIcon}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                    <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" fill="#9CA3AF"/>
-                  </svg>
-                </span>
-                <input
-                  className={styles.inputField}
-                  type="email"
-                  placeholder="Correo electrónico"
-                  value={email}
-                  onChange={e => { setEmail(e.target.value); setError(null) }}
-                  onKeyDown={e => e.key === 'Enter' && handleSubmit()}
-                  autoComplete="email"
-                />
-              </div>
+              <p className={styles.subtitle}>Escribe tu correo y te enviaremos un enlace para crear una nueva.</p>
 
-              {error && <p className={styles.errorMsg}>{error}</p>}
+              <form className={f.fields} onSubmit={handleSubmit} noValidate>
+                <div data-field="email">
+                  <label className={f.label} htmlFor="fp-email">Correo electrónico</label>
+                  <div className={`${f.inputGroup} ${invalid(errors, 'email')}`}>
+                    <span className={f.inputIcon}><IconMailSm /></span>
+                    <input
+                      id="fp-email"
+                      className={f.inputField}
+                      type="email"
+                      placeholder="nombre@empresa.mx"
+                      value={email}
+                      onChange={e => { setEmail(e.target.value); setErrors({}); setError(null) }}
+                      autoComplete="email"
+                      autoFocus
+                    />
+                  </div>
+                  <FieldError message={errors.email} />
+                </div>
 
-              <button
-                className={styles.submitBtn}
-                onClick={handleSubmit}
-                disabled={loading}
-              >
-                {loading ? 'Enviando...' : 'Enviar enlace de recuperación'}
-              </button>
+                {error && <p className={f.errorMsg} role="alert">{error}</p>}
 
-              <Link to="/login" className={styles.backLink}>
-                ← Volver al inicio de sesión
-              </Link>
+                <button className={f.submitBtn} type="submit" disabled={loading}>
+                  {loading ? 'Enviando…' : 'Enviar enlace de recuperación'}
+                </button>
+              </form>
+
+              <Link to="/login" className={styles.back}>← Volver al inicio de sesión</Link>
             </>
           ) : (
             <>
-              <div className={styles.successIcon}>
-                <svg width="56" height="56" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" stroke="#22c55e" strokeWidth="1.5"/>
-                  <path d="M8 12l3 3 5-5" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              </div>
-
+              <span className={`${styles.badge} ${styles.badgeOk}`}><IconCheck /></span>
               <h2 className={styles.title}>Revisa tu correo</h2>
               <p className={styles.subtitle}>
-                Si <strong className={styles.emailHighlight}>{email}</strong> está registrado,
-                recibirás un enlace para restablecer tu contraseña en los próximos minutos.
+                Si <strong>{email.trim()}</strong> está registrado, recibirás un enlace para restablecer tu contraseña en los próximos minutos.
               </p>
-              <p className={styles.hint}>
-                ¿No lo ves? Revisa tu carpeta de spam.
-              </p>
-
-              <Link to="/login" className={styles.submitBtn} style={{ textDecoration: 'none', textAlign: 'center', lineHeight: '52px' }}>
-                Volver al inicio de sesión
-              </Link>
+              <p className={styles.hint}>¿No lo ves? Revisa tu carpeta de spam.</p>
+              <Link to="/login" className={`${f.submitBtn} ${styles.linkBtn}`}>Volver al inicio de sesión</Link>
             </>
           )}
-
         </div>
       </div>
     </div>
